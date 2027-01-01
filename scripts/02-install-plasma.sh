@@ -89,15 +89,15 @@ echo "=== Flathub 预装（Debian 未打包的官网应用）==="
 run_in /usr/bin/flatpak remote-add --if-not-exists --system flathub \
   https://dl.flathub.org/repo/flathub.flatpakrepo || true
 for app in org.kde.audiotube org.kde.plasmatube org.kde.elisa org.kde.gcompris \
-           org.kde.index org.kde.kalm org.kde.vvave org.kde.francis \
+           org.kde.index org.kde.kalm org.kde.francis \
            org.kde.itinerary; do
   run_in /usr/bin/flatpak install -y --noninteractive --system flathub "$app" \
     || echo "  跳过 $app（Flathub 无 arm64 版或 ID 变动，可装机后商店手动装）"
 done
 # 硬校验：bwrap 失败会静默吞掉部署，这里必须数出来，少一个都不行
 INSTALLED=$(run_in /usr/bin/flatpak list --app --columns=application 2>/dev/null | grep -c .)
-echo "Flatpak 应用实装: $INSTALLED/9"
-[ "$INSTALLED" -eq 9 ] || { echo "ERROR: Flatpak 应用数不足（bwrap 沙箱或网络问题）"; exit 1; }
+echo "Flatpak 应用实装: $INSTALLED/8"
+[ "$INSTALLED" -eq 8 ] || { echo "ERROR: Flatpak 应用数不足（bwrap 沙箱或网络问题）"; exit 1; }
 
 echo "=== 清理多余 runtime（不同应用锁了 6.10/6.11 两个版本，重复约 1GB+）==="
 # --unused 只删没有任何应用引用的旧 runtime（如 6.10），保留在用的
