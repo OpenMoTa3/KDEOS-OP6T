@@ -17,12 +17,18 @@ run_in() {
   fi
 }
 mount_guest() {
+  # 关键：先把 rootfs 自 bind 成挂载点再挂 /proc——flatpak 部署用的 bwrap
+  # 需要修改 / 的挂载传播（make slave），chroot 根目录不是挂载点时会报
+  # "bwrap: Failed to make / slave: Invalid argument" 导致所有 Flatpak 装不上
+  $SUDO mount --bind "$R" "$R" 2>/dev/null || true
   $SUDO mount -t proc proc "$R/proc" 2>/dev/null || true
   $SUDO mount --rbind /dev "$R/dev" 2>/dev/null || true
   $SUDO mount -t sysfs sys "$R/sys" 2>/dev/null || true
 }
 umount_guest() {
   $SUDO umount -R "$R/dev" "$R/sys" "$R/proc" 2>/dev/null || true
+  # 自 bind 是叠在原目录上的，最后单独卸一层
+  $SUDO umount "$R" 2>/dev/null || true
 }
 mount_guest
 
@@ -88,6 +94,10 @@ for app in org.kde.audiotube org.kde.plasmatube org.kde.elisa org.kde.gcompris \
   run_in /usr/bin/flatpak install -y --noninteractive --system flathub "$app" \
     || echo "  跳过 $app（Flathub 无 arm64 版或 ID 变动，可装机后商店手动装）"
 done
+# 硬校验：bwrap 失败会静默吞掉部署，这里必须数出来，少一个都不行
+INSTALLED=$(run_in /usr/bin/flatpak list --app --columns=application 2>/dev/null | grep -c .)
+echo "Flatpak 应用实装: $INSTALLED/9"
+[ "$INSTALLED" -eq 9 ] || { echo "ERROR: Flatpak 应用数不足（bwrap 沙箱或网络问题）"; exit 1; }
 
 echo "=== 传感器注册表（SLPI/Sensor Core 所需，从设备 vendor 分区提取）==="
 # hexagonrpcd 0.3.x 默认在 /usr/share/qcom/sensors/ 下找 config/ registry/ sns_reg.conf
