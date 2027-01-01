@@ -33,6 +33,10 @@ PY
 chmod 640 "$R/etc/shadow"
 echo "$DESKTOP_USER ALL=(ALL:ALL) NOPASSWD: ALL" > "$R/etc/sudoers.d/00-user"
 chmod 440 "$R/etc/sudoers.d/00-user"
+# minbase rootfs 可能缺某些组（如 seat 由完整 udev/systemd 创建），先补齐再 usermod
+for g in video render input audio seat sudo users dialout kvm plugdev bluetooth netdev systemd-journal; do
+  pr /usr/sbin/groupadd -f "$g"
+done
 pr /usr/sbin/usermod -aG video,render,input,audio,seat,sudo,users,dialout,kvm,plugdev,bluetooth,netdev,systemd-journal "$DESKTOP_USER"
 
 echo "=== 2. locale / 时区 / machine-id ==="
