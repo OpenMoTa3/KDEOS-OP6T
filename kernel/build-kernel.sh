@@ -18,6 +18,8 @@ WORK_DIR="$PWD/kernel-src"
 TARBALL_URL="https://cdn.kernel.org/pub/linux/kernel/v7.x/linux-${KERNEL_VERSION}.tar.xz"
 
 mkdir -p "$OUT_DIR" "$WORK_DIR"
+# 转绝对路径：脚本后续会 cd 进内核源码树打包，相对路径会解析错位置
+OUT_DIR="$(cd "$OUT_DIR" && pwd)"
 cd "$WORK_DIR"
 
 # ── 1. 下载主线源码（CI 用 actions/cache 缓存 tarball）────────────
