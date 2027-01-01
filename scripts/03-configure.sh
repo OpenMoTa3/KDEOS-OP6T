@@ -5,11 +5,13 @@ set -euo pipefail
 R="${1:-mobile-rootfs}"
 DESKTOP_USER="${DESKTOP_USER:-user}"
 DESKTOP_PASS="${DESKTOP_PASS:-6}"   # 桌面密码，默认 6
+SUDO=""
+[ "$(id -u)" != 0 ] && SUDO="sudo"
 pr() {
-  if [ "$(uname -m)" != "aarch64" ]; then
-    proot -0 -q qemu-aarch64-static -r "$R" "$@"
+  if [ "$(uname -m)" = "aarch64" ]; then
+    DEBIAN_FRONTEND=noninteractive $SUDO chroot "$R" "$@"   # ARM 原生直接 chroot
   else
-    proot -0 -r "$R" "$@"
+    DEBIAN_FRONTEND=noninteractive proot -0 -q qemu-aarch64-static -r "$R" "$@"
   fi
 }
 

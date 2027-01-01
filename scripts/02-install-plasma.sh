@@ -5,13 +5,26 @@ set -euo pipefail
 R="${1:-mobile-rootfs}"
 KERNEL_DEB="${2:-/workspace/op6t-share/linux-image-7.3.7-sdm845_7.3.7-sdm845-10_arm64.deb}"
 FIRMWARE_DEB="${3:-/workspace/op6t-share/firmware-oneplus-sdm845_20261230-4_all.deb}"
-pr() {
-  if [ "$(uname -m)" != "aarch64" ]; then
-    proot -0 -q qemu-aarch64-static -r "$R" "$@"
+# 在 rootfs 里执行命令：ARM 原生（GitHub ubuntu-24.04-arm / aarch64 主机）直接 chroot，
+# 只有本地 x86_64 调试才退回 proot + qemu
+SUDO=""
+[ "$(id -u)" != 0 ] && SUDO="sudo"
+run_in() {
+  if [ "$(uname -m)" = "aarch64" ]; then
+    DEBIAN_FRONTEND=noninteractive $SUDO chroot "$R" "$@"
   else
-    proot -0 -r "$R" "$@"   # ARM 原生（GitHub ubuntu-24.04-arm），无需 qemu
+    DEBIAN_FRONTEND=noninteractive proot -0 -q qemu-aarch64-static -r "$R" "$@"
   fi
 }
+mount_guest() {
+  $SUDO mount -t proc proc "$R/proc" 2>/dev/null || true
+  $SUDO mount --rbind /dev "$R/dev" 2>/dev/null || true
+  $SUDO mount -t sysfs sys "$R/sys" 2>/dev/null || true
+}
+umount_guest() {
+  $SUDO umount -R "$R/dev" "$R/sys" "$R/proc" 2>/dev/null || true
+}
+mount_guest
 
 # 预置 apt deb 缓存（CI 缓存加速：CACHE_DIR 指向宿主缓存目录）
 if [ -n "${CACHE_DIR:-}" ] && [ -d "$CACHE_DIR/debs" ]; then
@@ -36,11 +49,11 @@ EOF
 
 echo "=== 内核与固件（deb 拷进 guest 再装，proot 内看不到宿主路径）==="
 cp "$KERNEL_DEB" "$FIRMWARE_DEB" "$R/tmp/"
-pr /usr/bin/dpkg -i "/tmp/$(basename "$KERNEL_DEB")" "/tmp/$(basename "$FIRMWARE_DEB")"
+run_in /usr/bin/dpkg -i "/tmp/$(basename "$KERNEL_DEB")" "/tmp/$(basename "$FIRMWARE_DEB")"
 rm -f "$R/tmp/"*.deb
 
 echo "=== apt update ==="
-DEBIAN_FRONTEND=noninteractive pr /usr/bin/apt-get update
+run_in /usr/bin/apt-get update
 
 echo "=== Plasma Mobile 全家桶 ==="
 PKGS="plasma-mobile plasma-mobile-tweaks plasma-nano plasma-settings maliit-keyboard
@@ -52,7 +65,7 @@ sudo locales systemd-timesyncd file
 mesa-vulkan-drivers libgl1-mesa-dri plasma-discover
 rmtfs qrtr-tools hexagonrpcd tqftpserv
 fonts-noto-cjk"
-DEBIAN_FRONTEND=noninteractive pr /usr/bin/apt-get install -y --no-install-recommends $PKGS
+run_in /usr/bin/apt-get install -y --no-install-recommends $PKGS
 
 # 构建后把 archives 回写缓存目录（供 CI actions/cache 保存，下次直接命中）
 if [ -n "${CACHE_DIR:-}" ]; then
@@ -60,5 +73,7 @@ if [ -n "${CACHE_DIR:-}" ]; then
   cp -an "$R/var/cache/apt/archives/." "$CACHE_DIR/debs/" 2>/dev/null || true
   echo "回写缓存: $(ls "$CACHE_DIR/debs"/*.deb 2>/dev/null | wc -l) 个 deb"
 fi
+
+umount_guest
 
 echo "完成：$(grep -c 'install ok installed' "$R/var/lib/dpkg/status") 个包已安装"
