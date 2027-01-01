@@ -127,8 +127,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -e
-          # 释放磁盘：rootfs/内核源码树不再需要（产物已上传 Artifact）
-          rm -rf mobile-rootfs kernel-src kernel-src-cache
+          # 释放磁盘：rootfs/内核源码树不再需要（产物已上传 Artifact）。
+          # rootfs 内文件属主是 root（03 收尾统一归还），runner 删不动，必须 sudo
+          sudo rm -rf mobile-rootfs kernel-src kernel-src-cache
+          # 打包产物也是 root 属主（mkfs.ext4 -d 以 sudo 运行），先归还 runner
+          sudo chown -R "$(id -u):$(id -g)" boot-op6t-debian13-userdata.img \
+            userdata-plasma-mobile.img kernel-out
           # GitHub Release 单文件硬上限 2 GiB，userdata 原图 ~4.3 GiB 超限，
           # 压缩后发布（fastboot 前需解压，README 有说明）
           gzip -9 -kf userdata-plasma-mobile.img
