@@ -99,6 +99,13 @@ INSTALLED=$(run_in /usr/bin/flatpak list --app --columns=application 2>/dev/null
 echo "Flatpak 应用实装: $INSTALLED/9"
 [ "$INSTALLED" -eq 9 ] || { echo "ERROR: Flatpak 应用数不足（bwrap 沙箱或网络问题）"; exit 1; }
 
+echo "=== 清理多余 runtime（不同应用锁了 6.10/6.11 两个版本，重复约 1GB+）==="
+# --unused 只删没有任何应用引用的旧 runtime（如 6.10），保留在用的
+run_in /usr/bin/flatpak uninstall -y --noninteractive --system --unused \
+  || echo "  警告: runtime 清理失败（不影响功能，只是镜像肥一点）"
+echo "runtime 清理后:"
+run_in /usr/bin/flatpak list --runtime --columns=application,branch
+
 echo "=== 传感器注册表（SLPI/Sensor Core 所需，从设备 vendor 分区提取）==="
 # hexagonrpcd 0.3.x 默认在 /usr/share/qcom/sensors/ 下找 config/ registry/ sns_reg.conf
 REG_SRC="$(cd "$(dirname "$0")/.." && pwd)/firmware/sensor-registry"
