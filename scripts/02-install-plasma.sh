@@ -61,8 +61,11 @@ echo "=== Plasma Mobile 全家桶 ==="
 # kscreen/kde-config-screenlocker/libpam-kwallet5/kscreen 等锁屏与显示管理，
 # phone 补 plasma-dialer/spacebar/mmsd-tng 电话短信三件套；
 # 再补 core 推荐里的 qmlkonsole/angelfish/kdeconnect 和 Discover 的 Flatpak 后端
+# 官网应用清单中 trixie 有打包的其余移动应用（marble/merkuro 较重但属全家桶）
 PKGS="plasma-mobile-full plasma-mobile-phone plasma-discover-backend-flatpak
 qmlkonsole angelfish kdeconnect
+arianna kaidan kalgebra keysmith klevernotes kongress kontrast ktrip
+marble marknote merkuro neochat peruse tokodon kweather
 maliit-keyboard feedbackd hfd-service iio-sensor-proxy bluedevil modemmanager
 callaudiod nftables apparmor
 pipewire pipewire-pulse wireplumber powerdevil upower network-manager
