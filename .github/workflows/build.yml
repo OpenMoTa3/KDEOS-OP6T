@@ -5,14 +5,9 @@ on:
     # 每夜构建：UTC 18:00 = 北京时间 02:00
     - cron: "0 18 * * *"
   workflow_dispatch:
-    inputs:
-      publish_release:
-        description: "构建成功后发布 nightly Release"
-        type: boolean
-        default: false
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: build-image
@@ -120,32 +115,6 @@ jobs:
             SHA256SUMS
             kernel-out/linux-image-*.deb
           retention-days: 14
-
-      - name: Publish nightly release
-        if: inputs.publish_release == true
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -e
-          # 释放磁盘：rootfs/内核源码树不再需要（产物已上传 Artifact）。
-          # rootfs 内文件属主是 root（03 收尾统一归还），runner 删不动，必须 sudo
-          sudo rm -rf mobile-rootfs kernel-src kernel-src-cache
-          # 打包产物也是 root 属主（mkfs.ext4 -d 以 sudo 运行），先归还 runner
-          sudo chown -R "$(id -u):$(id -g)" boot-op6t-debian13-userdata.img \
-            userdata-plasma-mobile.img kernel-out
-          # GitHub Release 单文件硬上限 2 GiB，userdata 原图 ~4.3 GiB 超限，
-          # 压缩后发布（fastboot 前需解压，README 有说明）
-          gzip -9 -kf userdata-plasma-mobile.img
-          ls -lh userdata-plasma-mobile.img.gz
-          SIZE=$(stat -c%s userdata-plasma-mobile.img.gz)
-          LIMIT=$((2*1024*1024*1024))
-          [ "$SIZE" -lt "$LIMIT" ] || { echo "ERROR: 压缩后仍超过 2 GiB ($SIZE)"; exit 1; }
-          sha256sum boot-op6t-debian13-userdata.img userdata-plasma-mobile.img.gz \
-            kernel-out/linux-image-*.deb > SHA256SUMS
-          TAG="nightly-${{ steps.date.outputs.week }}"
-          gh release create "$TAG" \
-            --title "Nightly ${{ steps.date.outputs.week }}" \
-            --notes "自动每夜构建（内核/initramfs 从源码构建）。**⚠️ 刷 userdata 会清空手机数据。** 刷机前解压：gzip -d userdata-plasma-mobile.img.gz，其余步骤见 [README](https://github.com/${{ github.repository }}#刷机)。" \
-            --latest=false \
-            boot-op6t-debian13-userdata.img userdata-plasma-mobile.img.gz \
-            SHA256SUMS kernel-out/linux-image-*.deb
+        # 产物只走 Artifact（原图直下，无需 gzip 解压）；不发布 Release——
+        # GitHub Release 单文件 2 GiB 硬限，4.3 GiB 原图压缩后仍有 2.1 GiB 超限，
+        # 且 gzip -9 全量压缩耗时 6 分钟以上，得不偿失

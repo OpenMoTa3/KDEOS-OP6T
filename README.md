@@ -28,14 +28,12 @@
 | 文件 | 说明 |
 |---|---|
 | `boot-op6t-debian13-userdata.img` | boot 镜像（13 MiB，刷 boot_b） |
-| `userdata-plasma-mobile.img` | raw ext4 rootfs 镜像（Artifact 附件；首次开机自动扩容） |
-| `userdata-plasma-mobile.img.gz` | 上一行的 gzip 压缩版（Release 附件——Release 单文件上限 2 GiB，原图 ~4.3 GiB 超限，刷机前 `gzip -d` 解压） |
+| `userdata-plasma-mobile.img` | raw ext4 rootfs 镜像（Artifact 附件，原图直下；首次开机自动扩容） |
 | `SHA256SUMS` | 校验值 |
 
 ## 刷机
 
 ```sh
-# Release 下载的 userdata 需先解压：gzip -d userdata-plasma-mobile.img.gz
 fastboot flash boot_b      /path/to/boot-op6t-debian13-userdata.img
 fastboot flash userdata    /path/to/userdata-plasma-mobile.img
 fastboot set_active b
