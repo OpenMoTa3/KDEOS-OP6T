@@ -114,12 +114,13 @@ cat > "$R/etc/systemd/resolved.conf" <<'EOF'
 DNS=223.5.5.5 119.29.29.29 114.114.114.114 8.8.8.8
 FallbackDNS=1.1.1.1 8.8.4.4
 EOF
-for svc in network-manager modemmanager bluetooth; do
+# 注意单元名大小写：Debian 是 NetworkManager.service / ModemManager.service；
+# hexagonrpcd(-resume/-suspend) 由包 postinst 启用进 default.target.wants，此处不动
+for svc in NetworkManager ModemManager bluetooth; do
   ln -sfn "/usr/lib/systemd/system/$svc.service" \
     "$R/etc/systemd/system/multi-user.target.wants/$svc.service" 2>/dev/null || true
 done
-for svc in rmtfs.service qrtr-ns.service hexagonrpcd-adsp-rootpd.service \
-           hexagonrpcd-adsp-sensorspd.service hexagonrpcd-sdsp.service tqftpserv.service; do
+for svc in rmtfs.service qrtr-ns.service tqftpserv.service; do
   [ -f "$R/usr/lib/systemd/system/$svc" ] && \
     ln -sfn "/usr/lib/systemd/system/$svc" "$R/etc/systemd/system/multi-user.target.wants/$svc"
 done
