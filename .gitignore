@@ -1,0 +1,3 @@
+mobile-rootfs/
+*.img
+*.tar.gz

@@ -1,0 +1,119 @@
+#!/bin/bash
+# KDEOS for OnePlus 6T — 步骤 3：账号/中文/自启/扩容服务/输入法配置
+# 用法: sudo bash scripts/03-configure.sh [rootfs目录]
+set -euo pipefail
+R="${1:-mobile-rootfs}"
+DESKTOP_USER="${DESKTOP_USER:-user}"
+DESKTOP_PASS="${DESKTOP_PASS:-6}"   # 桌面密码，默认 6
+pr() { proot -0 -q qemu-aarch64-static -r "$R" "$@"; }
+
+echo "=== 1. 桌面用户 (uid 1000) ==="
+if ! grep -q "^$DESKTOP_USER:" "$R/etc/passwd"; then
+  pr /usr/sbin/useradd -m -u 1000 -s /bin/bash -c "user" "$DESKTOP_USER"
+fi
+HASH=$(openssl passwd -6 "$DESKTOP_PASS")
+python3 - "$R/etc/shadow" "$HASH" <<PY
+import sys
+p, h = sys.argv[1], sys.argv[2]
+out = []
+for ln in open(p).read().splitlines():
+    if ln.startswith('root:') or ln.startswith('${DESKTOP_USER}:'):
+        parts = ln.split(':'); parts[1] = h; ln = ':'.join(parts)
+    out.append(ln)
+open(p, 'w').write('\n'.join(out) + '\n')
+PY
+chmod 640 "$R/etc/shadow"
+echo "$DESKTOP_USER ALL=(ALL:ALL) NOPASSWD: ALL" > "$R/etc/sudoers.d/00-user"
+chmod 440 "$R/etc/sudoers.d/00-user"
+pr /usr/sbin/usermod -aG video,render,input,audio,seat,sudo,users,dialout,kvm,plugdev,bluetooth,netdev,systemd-journal "$DESKTOP_USER"
+
+echo "=== 2. locale / 时区 / machine-id ==="
+sed -i 's/^# *zh_CN.UTF-8 UTF-8/zh_CN.UTF-8 UTF-8/; s/^# *en_US.UTF-8 UTF-8/en_US.UTF-8 UTF-8/' "$R/etc/locale.gen"
+pr /usr/bin/localedef -i zh_CN -f UTF-8 zh_CN.UTF-8 || true
+pr /usr/bin/localedef -i en_US -f UTF-8 en_US.UTF-8 || true
+printf 'LANG=zh_CN.UTF-8\n' > "$R/etc/default/locale"
+ln -sfn /usr/share/zoneinfo/Asia/Shanghai "$R/etc/localtime"
+printf 'Asia/Shanghai\n' > "$R/etc/timezone"
+[ -s "$R/etc/machine-id" ] || printf '%s\n' "$(cat /proc/sys/kernel/random/uuid | tr -d '-')" > "$R/etc/machine-id"
+chmod 444 "$R/etc/machine-id"
+mkdir -p "$R/var/lib/dbus" && cp -f "$R/etc/machine-id" "$R/var/lib/dbus/machine-id"
+
+echo "=== 3. Plasma Mobile 自启（graphical.target 默认）==="
+mkdir -p "$R/etc/systemd/system/graphical.target.wants" \
+         "$R/etc/systemd/system/plasma-mobile.service.d"
+ln -sfn /usr/lib/systemd/system/plasma-mobile.service \
+        "$R/etc/systemd/system/graphical.target.wants/plasma-mobile.service"
+cat > "$R/etc/systemd/system/plasma-mobile.service.d/10-op6t.conf" <<EOF
+[Unit]
+After=op6t-resize-rootfs.service
+Wants=op6t-resize-rootfs.service
+[Service]
+Environment=LANG=zh_CN.UTF-8
+Environment=HOME=/home/${DESKTOP_USER}
+EOF
+ln -sfn /usr/lib/systemd/system/graphical.target "$R/etc/systemd/system/default.target"
+
+echo "=== 4. 首次开机自动扩容 ==="
+cat > "$R/usr/local/sbin/op6t-resize-rootfs" <<'EOF'
+#!/bin/sh
+DEV=$(findmnt -n -o SOURCE /)
+case "$DEV" in
+  /dev/*[0-9]) PART="$DEV"; DEV="${DEV%[0-9]}" ;;
+esac
+if [ -n "${PART:-}" ]; then
+  SIZE=$(cat "/sys/class/block/${PART##*/}/size" 2>/dev/null || echo 0)
+  DISK=$(cat "/sys/class/block/${DEV##*/}/size" 2>/dev/null || echo 0)
+  [ "$SIZE" -lt "$DISK" ] && {
+    echo ",+" | sfdisk -N "${PART##*/}" --no-rand-sign "$DEV" >/dev/null 2>&1 || true
+    partprobe "$DEV" 2>/dev/null || true
+  }
+fi
+resize2fs "$PART" >/dev/null 2>&1 || true
+systemctl disable op6t-resize-rootfs.service 2>/dev/null || true
+exit 0
+EOF
+chmod 755 "$R/usr/local/sbin/op6t-resize-rootfs"
+cat > "$R/etc/systemd/system/op6t-resize-rootfs.service" <<'EOF'
+[Unit]
+Description=Resize rootfs to fill userdata partition (first boot)
+DefaultDependencies=no
+After=systemd-remount-fs.service
+Before=graphical.target
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/op6t-resize-rootfs
+TimeoutSec=180
+EOF
+ln -sfn /etc/systemd/system/op6t-resize-rootfs.service \
+        "$R/etc/systemd/system/graphical.target.wants/op6t-resize-rootfs.service"
+
+echo "=== 5. 服务启用（校时/网络/modem/蓝牙）==="
+ln -sfn /usr/lib/systemd/system/systemd-timesyncd.service "$R/etc/systemd/system/sysinit.target.wants/systemd-timesyncd.service"
+cat > "$R/etc/systemd/timesyncd.conf" <<'EOF'
+[Time]
+NTP=ntp.aliyun.com time1.cloud.tencent.com pool.ntp.org
+FallbackNTP=0.debian.pool.ntp.org 1.debian.pool.ntp.org 2.debian.pool.ntp.org
+EOF
+cat > "$R/etc/systemd/resolved.conf" <<'EOF'
+[Resolve]
+DNS=223.5.5.5 119.29.29.29 114.114.114.114 8.8.8.8
+FallbackDNS=1.1.1.1 8.8.4.4
+EOF
+for svc in network-manager modemmanager bluetooth; do
+  ln -sfn "/usr/lib/systemd/system/$svc.service" \
+    "$R/etc/systemd/system/multi-user.target.wants/$svc.service" 2>/dev/null || true
+done
+for svc in rmtfs.service qrtr-ns.service hexagonrpcd.service tqftpserv.service; do
+  [ -f "$R/usr/lib/systemd/system/$svc" ] && \
+    ln -sfn "/usr/lib/systemd/system/$svc" "$R/etc/systemd/system/multi-user.target.wants/$svc"
+done
+
+echo "=== 6. Flathub ==="
+mkdir -p "$R/var/lib/flatpak/repo"
+pr /usr/bin/flatpak remote-add --if-not-exists --system flathub https://dl.flathub.org/repo/flathub.flatpakrepo || true
+
+echo "=== 7. 收尾 ==="
+printf '127.0.1.1\top6t-mobile\n' >> "$R/etc/hosts"
+rm -f "$R/usr/bin/qemu-aarch64-static" "$R/debootstrap" -r 2>/dev/null || rm -rf "$R/debootstrap"
+
+echo "DONE"

@@ -1,0 +1,92 @@
+# KDEOS for OnePlus 6T
+
+在 **OnePlus 6T (fajita)** 上运行纯净的 **Debian 13 (trixie) + KDE Plasma Mobile** 的可复现构建工程。
+
+不依赖任何第三方发行版镜像（无 wlai / DenialOS / FEX / Droidloom），全部组件来自：
+
+- **内核**：主线 `7.3.7-sdm845`（KDE Mobile 所需硬件逐项核对，见 [docs/drivers.md](docs/drivers.md)）
+- **用户态**：Debian 13 官方源 `debootstrap` + `plasma-mobile` 全家桶
+- **boot**：标准 Android boot image（header v1），gzip Image + 追加 fajita DTB + 极简 initramfs
+
+```
+┌─────────────────────────── boot 分区 ───────────────────────────┐
+│ mkbootimg header v1 + cmdline "rdinit=/init ..."                │
+│ ├── kernel.gz-dtb   Linux 7.3.7-sdm845 + sdm845-oneplus-fajita  │
+│ └── ramdisk.cpio.gz busybox 静态 /init：找 ext4 卷标 userdata    │
+└─────────────────────────────┬───────────────────────────────────┘
+                              └ switch_root → userdata 分区 (raw ext4)
+┌─────────────────────────── userdata 分区 ───────────────────────┐
+│ Debian 13 trixie arm64                                          │
+│ ├── plasma-mobile（KWin Wayland 手机外壳 + maliit 中文键盘）     │
+│ ├── 高通手机栈 rmtfs / qrtr / hexagonrpcd / tqftpserv           │
+│ └── 首次开机自动 resize2fs 扩满分区                              │
+└──────────────────────────────────────────────────────────────────┘
+```
+
+## 产物
+
+| 文件 | 说明 |
+|---|---|
+| `boot-op6t-debian13-userdata.img` | boot 镜像（21 MiB，刷 boot_b） |
+| `userdata-plasma-mobile.img` | raw ext4 rootfs 镜像（刷 userdata，首次开机自动扩容） |
+| `SHA256SUMS` | 校验值 |
+
+## 刷机
+
+```sh
+# 手机进入 fastboot 模式后（全部命令在手机端 adb shell 或 recovery 执行）
+fastboot flash boot_b      /path/to/boot-op6t-debian13-userdata.img
+fastboot flash userdata    /path/to/userdata-plasma-mobile.img
+fastboot set_active b
+fastboot reboot
+```
+
+> ⚠️ 会清空 userdata 分区（含原安卓数据），请先备份。
+> boot 与 userdata 需配套：boot 的 `/init` 通过 ext4 卷标 `LABEL=userdata` 找根分区。
+
+## 本地构建
+
+宿主机需要：`debootstrap`、`proot`、`qemu-user-static`（aarch64）、`e2fsprogs`。
+
+```sh
+scripts/01-bootstrap-rootfs.sh   # debootstrap Debian 13 arm64 (~2 分钟)
+scripts/02-install-plasma.sh     # 安装 Plasma Mobile 全家桶（最耗时）
+scripts/03-configure.sh          # 账号/中文/自启/扩容服务/输入法
+scripts/04-pack-userdata.sh      # mkfs.ext4 -d 打包 raw ext4 userdata
+scripts/mkbootimg.sh             # 从 boot kit 重建 boot 镜像
+```
+
+boot 镜像不需要重做即可复用（内核更新才需要），素材与逐字节重建验证见
+[docs/BOOT-COMPOSITION.md](docs/BOOT-COMPOSITION.md)（配套 `boot-op6t-kit-*.tar.gz` 发布在 Releases）。
+
+## 默认账号
+
+| 账号 | 密码 |
+|---|---|
+| `root` | `6` |
+| `user`（uid 1000，桌面会话） | `6` |
+
+## 特性
+
+- ✅ Plasma Mobile 原生手机外壳（单应用全屏、手势导航）
+- ✅ maliit 屏幕键盘自带拼音（libpinyin），开箱即用中文
+- ✅ 四软件源（阿里云 / 中科大 / 清华 / 官方）+ 公共 DNS
+- ✅ systemd-timesyncd 自动校时（国内 NTP 优先）
+- ✅ synaptic + flatpak/Flathub 软件管理
+- ✅ 高通 modem/传感器/蓝牙/音频栈（rmtfs、qrtr、ModemManager、iio-sensor-proxy、feedbackd、PipeWire）
+- ❌ 不含 Android 容器 / waydroid / FEX / 任何转译层
+
+## 已知限制
+
+- GPU 加速依赖 mesa freedreno + Adreno 630 固件（镜像已含），部分 Vulkan 特性不完整
+- 蜂窝通话/VoLTE 需要额外调试（modem 栈已装但未做端到端验证）
+- 内核为自编译主线（非 postmarketOS 官方构建），模块与固件随镜像发布
+
+## 文档
+
+- [BOOT-COMPOSITION.md](docs/BOOT-COMPOSITION.md) — boot 镜像逐字节组成、重建命令、已知坑
+- [drivers.md](docs/drivers.md) — Plasma Mobile ↔ 内核模块 ↔ 固件 ↔ 用户态 适配核对表
+
+## 许可
+
+MIT（本项目构建脚本）。内核与 Debian 软件包遵循各自上游许可。
