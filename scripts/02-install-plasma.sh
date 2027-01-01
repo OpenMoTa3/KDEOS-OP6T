@@ -76,6 +76,18 @@ rmtfs qrtr-tools hexagonrpcd tqftpserv
 fonts-noto-cjk"
 run_in /usr/bin/apt-get install -y --no-install-recommends $PKGS
 
+echo "=== Flathub 预装（Debian 未打包的官网应用）==="
+# mount_guest 已挂 /proc（flatpak 需读 boot_id/machine-id）；Debian 无打包的
+# 官网应用直接预装进镜像，装机即用；单个失败不炸构建（商店里可手动补装）
+run_in /usr/bin/flatpak remote-add --if-not-exists --system flathub \
+  https://dl.flathub.org/repo/flathub.flatpakrepo || true
+for app in org.kde.audiotube org.kde.plasmatube org.kde.elisa org.kde.gcompris \
+           org.kde.index org.kde.kalm org.kde.vvave org.kde.francis \
+           org.kde.itinerary; do
+  run_in /usr/bin/flatpak install -y --noninteractive --system flathub "$app" \
+    || echo "  跳过 $app（Flathub 无 arm64 版或 ID 变动，可装机后商店手动装）"
+done
+
 echo "=== 传感器注册表（SLPI/Sensor Core 所需，从设备 vendor 分区提取）==="
 # hexagonrpcd 0.3.x 默认在 /usr/share/qcom/sensors/ 下找 config/ registry/ sns_reg.conf
 REG_SRC="$(cd "$(dirname "$0")/.." && pwd)/firmware/sensor-registry"
