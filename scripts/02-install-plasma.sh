@@ -57,13 +57,18 @@ echo "=== apt update ==="
 run_in /usr/bin/apt-get update
 
 echo "=== Plasma Mobile 全家桶 ==="
-PKGS="plasma-mobile plasma-mobile-tweaks plasma-nano plasma-settings maliit-keyboard
-feedbackd hfd-service iio-sensor-proxy bluedevil modemmanager callaudiod
-nftables apparmor
+# 对齐 DebianOnMobile 官方元包（meta-plasma-mobile）：full→pim→core 链式带齐
+# kscreen/kde-config-screenlocker/libpam-kwallet5/kscreen 等锁屏与显示管理，
+# phone 补 plasma-dialer/spacebar/mmsd-tng 电话短信三件套；
+# 再补 core 推荐里的 qmlkonsole/angelfish/kdeconnect 和 Discover 的 Flatpak 后端
+PKGS="plasma-mobile-full plasma-mobile-phone plasma-discover-backend-flatpak
+qmlkonsole angelfish kdeconnect
+maliit-keyboard feedbackd hfd-service iio-sensor-proxy bluedevil modemmanager
+callaudiod nftables apparmor
 pipewire pipewire-pulse wireplumber powerdevil upower network-manager
 synaptic flatpak bubblewrap libostree-1-1
 sudo locales systemd-timesyncd file
-mesa-vulkan-drivers libgl1-mesa-dri plasma-discover
+mesa-vulkan-drivers libgl1-mesa-dri
 rmtfs qrtr-tools hexagonrpcd tqftpserv
 fonts-noto-cjk"
 run_in /usr/bin/apt-get install -y --no-install-recommends $PKGS
