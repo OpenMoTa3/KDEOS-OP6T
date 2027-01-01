@@ -1,9 +1,40 @@
 #!/bin/bash
 # KDEOS for OnePlus 6T — 步骤 1：debootstrap 生成全新 Debian 13 arm64 rootfs
 # 用法: sudo bash scripts/01-bootstrap-rootfs.sh [输出目录，默认 ./mobile-rootfs]
+# 镜像源：默认在官方源与国内多镜像间测速自动选最快（官方优先）；
+#         设 MIRROR 环境变量可强制指定
 set -euo pipefail
 NEW="${1:-mobile-rootfs}"
-MIRROR="${MIRROR:-https://mirrors.aliyun.com/debian}"
+
+# 候选源：官方 CDN 优先，其后腾讯/中科大/清华/阿里
+CANDIDATES=(
+  https://deb.debian.org/debian
+  https://mirrors.cloud.tencent.com/debian
+  https://mirrors.ustc.edu.cn/debian
+  https://mirrors.tuna.tsinghua.edu.cn/debian
+  https://mirrors.aliyun.com/debian
+)
+COMPONENTS="main,contrib,non-free,non-free-firmware"
+
+MIRROR="${MIRROR:-}"
+if [ -z "$MIRROR" ]; then
+  echo "=== 镜像测速（dists/trixie/InRelease 下载耗时）==="
+  BEST_T=""
+  for m in "${CANDIDATES[@]}"; do
+    R=$(curl -sS -o /dev/null -w '%{http_code} %{time_total}' --max-time 15 \
+      "$m/dists/trixie/InRelease" 2>/dev/null || echo "000 999")
+    CODE=${R%% *}; T=${R##* }
+    echo "  $m -> HTTP $CODE, ${T}s"
+    if [ "$CODE" = "200" ]; then
+      if [ -z "$BEST_T" ] || awk "BEGIN{exit !($T < $BEST_T)}"; then
+        BEST_T=$T; BEST_M=$m
+      fi
+    fi
+  done
+  [ -n "${BEST_M:-}" ] || { echo "所有镜像测速失败，回退官方源"; BEST_M="${CANDIDATES[0]}"; }
+  MIRROR="$BEST_M"
+fi
+echo "使用镜像: $MIRROR (components: $COMPONENTS)"
 
 command -v debootstrap >/dev/null || { echo "缺 debootstrap"; exit 1; }
 NATIVE=0
@@ -18,6 +49,7 @@ SUDO=""
 
 rm -rf "$NEW"
 $SUDO debootstrap --arch=arm64 --foreign --variant=minbase \
+  --components="$COMPONENTS" \
   --include=systemd-sysv,dbus,apt,apt-utils,dpkg,locales,sudo,nano,curl,wget,ca-certificates,iproute2,netbase,kmod,udev,initramfs-tools-core,file,whiptail \
   trixie "$NEW" "$MIRROR"
 $SUDO chown -R "$(id -u):$(id -g)" "$NEW"
