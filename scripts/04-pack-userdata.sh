@@ -2,6 +2,13 @@
 # KDEOS for OnePlus 6T — 步骤 4：打包 raw ext4 userdata 镜像
 # 用法: sudo bash scripts/04-pack-userdata.sh [rootfs目录] [输出镜像]
 set -euo pipefail
+
+# du 估算与 mkfs.ext4 -d 都要遍历 rootfs 全部文件（含 /root、*/private 等
+# root 专属目录），必须以 root 运行；CI runner 有免密 sudo，直接提权重入
+if [ "$(id -u)" != 0 ]; then
+  exec sudo -E bash "$0" "$@"
+fi
+
 R="${1:-mobile-rootfs}"
 IMG="${2:-userdata-plasma-mobile.img}"
 
