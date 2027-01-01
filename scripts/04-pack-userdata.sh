@@ -12,9 +12,12 @@ fi
 R="${1:-mobile-rootfs}"
 IMG="${2:-userdata-plasma-mobile.img}"
 
-BYTES=$(du -sb "$R" | cut -f1)
-SZ_MB=$(( BYTES / 1048576 * 115 / 100 + 300 ))   # +15% 余量 + 300M 下限
-echo "实际占用 $((BYTES/1048576)) MiB -> 镜像 ${SZ_MB} MiB（首次开机 resize2fs 自动扩满）"
+# du 用实际占用（含 4K 块对齐开销），不用表观大小；余量只留 1% + 300M 固定
+# 保留（ext4 日志/inode 表开销）：首次开机 op6t-resize-rootfs 会 resize2fs
+# 自动扩满 userdata 分区，镜像无需预置大空地，压缩与刷写也更快
+BYTES=$(du -s --block-size=1 "$R" | cut -f1)
+SZ_MB=$(( BYTES / 1048576 * 101 / 100 + 300 ))   # +1% 余量 + 300M 元数据保留
+echo "实际占用 $((BYTES/1048576)) MiB -> 镜像 ${SZ_MB} MiB（+1%，首次开机 resize2fs 自动扩满）"
 
 rm -f "$IMG"
 mkfs.ext4 -F -L userdata -m 1 -b 4096 -d "$R" "$IMG" "${SZ_MB}M"
