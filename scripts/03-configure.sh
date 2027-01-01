@@ -7,6 +7,9 @@ DESKTOP_USER="${DESKTOP_USER:-user}"
 DESKTOP_PASS="${DESKTOP_PASS:-6}"   # 桌面密码，默认 6
 SUDO=""
 [ "$(id -u)" != 0 ] && SUDO="sudo"
+# CI 非 root：02 脚本 chroot 装包时 dpkg 以 root 创建了部分目录，宿主侧
+# 直接 ln/cat 会 Permission denied——先把属主临时还给 runner，结尾统一归还 root
+[ "$(id -u)" != 0 ] && $SUDO chown -R "$(id -u):$(id -g)" "$R"
 pr() {
   if [ "$(uname -m)" = "aarch64" ]; then
     DEBIAN_FRONTEND=noninteractive $SUDO chroot "$R" "$@"   # ARM 原生直接 chroot
