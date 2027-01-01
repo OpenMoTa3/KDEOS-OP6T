@@ -22,8 +22,7 @@ import struct, sys
 raw = open(sys.argv[1], 'rb').read()
 assert raw[:8] == b'ANDROID!', 'boot header magic 不是 ANDROID!'
 (kernel_size, kernel_addr, ramdisk_size, ramdisk_addr, _second_size,
- _second_addr, tags_addr, page_size, _dt_size, _os_ver) = struct.unpack('<10I', raw[8:48])
-header_version = struct.unpack('<I', raw[48:52])[0]
+ _second_addr, tags_addr, page_size, header_version, _os_version) = struct.unpack('<10I', raw[8:48])
 assert page_size == 4096, f'page_size={page_size} 应为 4096'
 assert header_version == 1, f'header_version={header_version} 应为 1'
 assert kernel_addr == 0x80008000, f'kernel_addr={kernel_addr:#x}'
@@ -42,22 +41,26 @@ python3 "$(dirname "$0")/tools/unpack_bootimg.py" --boot_img "$IMG" --out "$WORK
   || fail "unpack_bootimg 解包失败"
 
 python3 - "$WORK/kernel" <<'PY'
-import gzip, sys
+import zlib, sys
 raw = open(sys.argv[1], 'rb').read()
 assert raw[:2] == b'\x1f\x8b', 'kernel 段开头不是 gzip 流'
-DTB_MAGIC = b'\xd0\x0d\xfe\xed'
-assert raw[-4:] == DTB_MAGIC, 'kernel 段末尾不是 DTB（d00dfeed）'
-img = gzip.decompress(raw[:-len(DTB_MAGIC)])
+# DTB 魔数在 DTB 开头（紧跟 gzip 流结束处），不在 kernel 段末尾（那是 DTB 字符串表）
+dec = zlib.decompressobj(31)
+img = dec.decompress(raw)
+rest = dec.unused_data
 assert len(img) > 16*1024*1024, f'解压后 Image 只有 {len(img)} B，异常'
-print(f'[verify] OK: kernel = gzip Image({len(img)} B) + appended DTB')
+assert rest[:4] == b'\xd0\x0d\xfe\xed', f'gzip 流之后的追加段不是 DTB（{rest[:4].hex()}）'
+assert b'oneplus,fajita' in rest, 'DTB 里没有 fajita compatible'
+print(f'[verify] OK: kernel = gzip Image({len(img)} B) + fajita.dtb({len(rest)} B)')
 PY
 
 python3 - "$WORK/ramdisk" <<'PY'
 import gzip, sys
 raw = open(sys.argv[1], 'rb').read()
 assert raw[:2] == b'\x1f\x8b', 'ramdisk 不是 gzip'
-assert b'TRAILER!!!' in raw, 'ramdisk 里没有 cpio newc 结尾标记'
-print(f'[verify] OK: ramdisk = gzip cpio ({len(raw)} B)')
+cpio = gzip.decompress(raw)
+assert b'TRAILER!!!' in cpio, 'ramdisk 解压后没有 cpio newc 结尾标记'
+print(f'[verify] OK: ramdisk = gzip cpio ({len(raw)} B → 解压 {len(cpio)} B)')
 PY
 
 echo "[verify] 全部通过: $IMG"
