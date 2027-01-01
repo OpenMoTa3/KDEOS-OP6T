@@ -126,7 +126,20 @@ done
 
 echo "=== 6. Flathub ==="
 mkdir -p "$R/var/lib/flatpak/repo"
+# flatpak 需要 /proc/sys/kernel/random/boot_id，chroot 里需临时挂 /proc//sys，
+# 用完即卸（必须在结尾 chown -R 之前，避免递归进虚拟文件系统）
+if [ "$(uname -m)" = "aarch64" ] && [ "$(id -u)" != 0 ]; then
+  $SUDO mount -t proc proc "$R/proc" 2>/dev/null || true
+  $SUDO mount --rbind /sys "$R/sys" 2>/dev/null || true
+elif [ "$(uname -m)" = "aarch64" ]; then
+  mount -t proc proc "$R/proc" 2>/dev/null || true
+  mount --rbind /sys "$R/sys" 2>/dev/null || true
+fi
 pr /usr/bin/flatpak remote-add --if-not-exists --system flathub https://dl.flathub.org/repo/flathub.flatpakrepo || true
+if [ "$(uname -m)" = "aarch64" ]; then
+  $SUDO umount -R "$R/sys" 2>/dev/null || $SUDO umount "$R/sys" 2>/dev/null || true
+  $SUDO umount "$R/proc" 2>/dev/null || true
+fi
 
 echo "=== 7. 收尾 ==="
 printf '127.0.1.1\top6t-mobile\n' >> "$R/etc/hosts"
