@@ -67,6 +67,15 @@ rmtfs qrtr-tools hexagonrpcd tqftpserv
 fonts-noto-cjk"
 run_in /usr/bin/apt-get install -y --no-install-recommends $PKGS
 
+echo "=== 传感器注册表（SLPI/Sensor Core 所需，从设备 vendor 分区提取）==="
+# hexagonrpcd 0.3.x 默认在 /usr/share/qcom/sensors/ 下找 config/ registry/ sns_reg.conf
+REG_SRC="$(cd "$(dirname "$0")/.." && pwd)/firmware/sensor-registry"
+mkdir -p "$R/usr/share/qcom/sensors"
+cp -a "$REG_SRC/." "$R/usr/share/qcom/sensors/"
+# 兼容按设备目录寻址的旧约定（hexagonrpcd 对 fajita DT 自动猜测失败时才走默认根）
+mkdir -p "$R/usr/share/qcom/sdm845/OnePlus/oneplus6"
+ln -sfn /usr/share/qcom/sensors "$R/usr/share/qcom/sdm845/OnePlus/oneplus6/sensors"
+
 # 构建后把 archives 回写缓存目录（供 CI actions/cache 保存，下次直接命中）
 if [ -n "${CACHE_DIR:-}" ]; then
   mkdir -p "$CACHE_DIR/debs"

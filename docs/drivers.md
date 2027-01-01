@@ -12,7 +12,7 @@
 | WiFi (WCN3990) | ath10k PCI | `ath10k/WCN3990/hw1.0/{board-2,firmware-5,wlanmdsp}` | `network-manager` + `plasma-nm` |
 | 蓝牙 (QCA) | `BT_HCIUART_QCA=y`、`BT_QCA=m` | `qca/crbtfw21.tlv` / `crnv21.bin` | `bluedevil` |
 | 音频 (WSA881X 扬声器) | `SND_SOC_SDM845=y`、`SND_SOC_WSA881X=m` | `tfa98xx.cnt` | `pipewire` / `wireplumber` / `plasma-pa` / `callaudiod` |
-| 传感器（自动旋转/亮度） | IIO 全套 | — | `iio-sensor-proxy` |
+| 传感器（自动旋转/亮度/距离） | `CONFIG_QCOM_FASTRPC=m` + SLPI PAS（`slpi_pas`，固件 `slpi.mbn`）；SDM845 传感器在 SLPI DSP 内，非普通 I2C IIO | `slpi.mbn` + **传感器注册表**（`firmware/sensor-registry/`，从设备 vendor 分区提取，装到 `/usr/share/qcom/sensors/`） | `iio-sensor-proxy`（3.9，依赖 `libssc` 自动拉入）+ `hexagonrpcd-sdsp.service`（`-s` 传感器模式，向 SLPI 提供注册表）+ `qrtr-tools` |
 | 触觉反馈 / LED | `INPUT_UINPUT=m`、`LEDS_QCOM_*` | — | `feedbackd` + `hfd-service` |
 | 蜂窝 modem（通话/流量） | `QRTR=m`、`QCOM_GLINK/RMTFS_MEM/PDR` 等 | `adsp.mbn` / `cdsp.mbn` / `modem` 系列 | `modemmanager` + `rmtfs` + `qrtr-tools` + `hexagonrpcd` + `tqftpserv` |
 | 电源/充电 | `CHARGER_QCOM_SMB2=y`、`BATTERY_BQ27XXX=y` | — | `powerdevil` / `upower` |
@@ -29,3 +29,4 @@
 2. **maliit 是 Qt5 组件**（`libqt5*`），与 Plasma 的 Qt6 混装由 Debian 打包解决，正常。
 3. **不要给 plasma-mobile.service 加 `QT_IM_MODULE=fcitx`** 之类的环境变量——KWin Wayland 下文字输入走 text-input 协议，强设 IM 模块会让屏幕键盘失效。
 4. **binder/ashmem**：主线内核未开（无 Android 容器需求），waydroid 类方案无法直接使用。
+5. **传感器注册表**是专有的设备提取文件（`firmware/sensor-registry/`，378 个 json/conf），无法从源码构建；hexagonrpcd（Debian 0.3.2）在 fajita DT（compatible `oneplus,fajita`）下自动寻路失败，走默认根 `/usr/share/qcom/sensors/`，脚本按此路径安装并留了设备目录软链兼容。传感器功能需真机验证（`monitor-sensor`），SLPI 由 `hexagonrpcd-sdsp.service`（`/dev/fastrpc-sdsp`）驱动。

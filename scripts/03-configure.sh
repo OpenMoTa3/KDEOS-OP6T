@@ -111,7 +111,8 @@ for svc in network-manager modemmanager bluetooth; do
   ln -sfn "/usr/lib/systemd/system/$svc.service" \
     "$R/etc/systemd/system/multi-user.target.wants/$svc.service" 2>/dev/null || true
 done
-for svc in rmtfs.service qrtr-ns.service hexagonrpcd.service tqftpserv.service; do
+for svc in rmtfs.service qrtr-ns.service hexagonrpcd-adsp-rootpd.service \
+           hexagonrpcd-adsp-sensorspd.service hexagonrpcd-sdsp.service tqftpserv.service; do
   [ -f "$R/usr/lib/systemd/system/$svc" ] && \
     ln -sfn "/usr/lib/systemd/system/$svc" "$R/etc/systemd/system/multi-user.target.wants/$svc"
 done

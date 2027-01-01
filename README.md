@@ -82,7 +82,7 @@ CI（GitHub Actions，`ubuntu-24.04-arm` 原生 ARM 运行器）每夜自动执�
 - ✅ 四软件源（阿里云 / 中科大 / 清华 / 官方）+ 公共 DNS
 - ✅ systemd-timesyncd 自动校时（国内 NTP 优先）
 - ✅ synaptic + flatpak/Flathub 软件管理
-- ✅ 高通 modem/传感器/蓝牙/音频栈（rmtfs、qrtr、ModemManager、iio-sensor-proxy、feedbackd、PipeWire）
+- ✅ 传感器栈：SLPI DSP（slpi.mbn + 设备提取的传感器注册表）+ hexagonrpcd-sdsp + libssc/iio-sensor-proxy（自动旋转/亮度/距离，待真机验证）
 - ❌ 不含 Android 容器 / waydroid / FEX / 任何转译层
 
 ## 已知限制
