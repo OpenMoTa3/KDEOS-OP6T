@@ -41,9 +41,10 @@ printf '127.0.0.1\tlocalhost\n::1\t\tlocalhost ip6-localhost ip6-loopback\n' > "
 echo "op6t-mobile" > "$R/etc/hostname"
 printf 'nameserver 223.5.5.5\nnameserver 119.29.29.29\nnameserver 114.114.114.114\nnameserver 8.8.8.8\n' > "$R/etc/resolv.conf"
 cat > "$R/etc/apt/sources.list" <<'EOF'
-deb [arch=arm64] https://deb.debian.org/debian trixie main contrib non-free non-free-firmware
-deb [arch=arm64] https://mirrors.cloud.tencent.com/debian trixie main contrib non-free non-free-firmware
+# 成品系统内的源：面向国内用户（中科大 → 腾讯 → 清华），与 CI 构建时的
+# runner 测速选源（官方优先）是两回事
 deb [arch=arm64] https://mirrors.ustc.edu.cn/debian trixie main contrib non-free non-free-firmware
+deb [arch=arm64] https://mirrors.cloud.tencent.com/debian trixie main contrib non-free non-free-firmware
 deb [arch=arm64] https://mirrors.tuna.tsinghua.edu.cn/debian trixie main contrib non-free non-free-firmware
 EOF
 
