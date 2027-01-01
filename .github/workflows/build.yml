@@ -123,16 +123,25 @@ jobs:
 
       - name: Publish nightly release
         if: inputs.publish_release == true
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: nightly-${{ steps.date.outputs.week }}
-          name: "Nightly ${{ steps.date.outputs.week }}"
-          body: |
-            自动每夜构建（内核/initramfs 均从源码构建）。boot + userdata 刷机见 [README](https://github.com/${{ github.repository }}#刷机)。
-            **⚠️ 刷 userdata 会清空手机数据。**
-          files: |
-            boot-op6t-debian13-userdata.img
-            userdata-plasma-mobile.img
-            SHA256SUMS
-            kernel-out/linux-image-*.deb
-          make_latest: false
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          # 释放磁盘：rootfs/内核源码树不再需要（产物已上传 Artifact）
+          rm -rf mobile-rootfs kernel-src kernel-src-cache
+          # GitHub Release 单文件硬上限 2 GiB，userdata 原图 ~4.3 GiB 超限，
+          # 压缩后发布（fastboot 前需解压，README 有说明）
+          gzip -9 -kf userdata-plasma-mobile.img
+          ls -lh userdata-plasma-mobile.img.gz
+          SIZE=$(stat -c%s userdata-plasma-mobile.img.gz)
+          LIMIT=$((2*1024*1024*1024))
+          [ "$SIZE" -lt "$LIMIT" ] || { echo "ERROR: 压缩后仍超过 2 GiB ($SIZE)"; exit 1; }
+          sha256sum boot-op6t-debian13-userdata.img userdata-plasma-mobile.img.gz \
+            kernel-out/linux-image-*.deb > SHA256SUMS
+          TAG="nightly-${{ steps.date.outputs.week }}"
+          gh release create "$TAG" \
+            --title "Nightly ${{ steps.date.outputs.week }}" \
+            --notes "自动每夜构建（内核/initramfs 从源码构建）。**⚠️ 刷 userdata 会清空手机数据。** 刷机前解压：gzip -d userdata-plasma-mobile.img.gz，其余步骤见 [README](https://github.com/${{ github.repository }}#刷机)。" \
+            --latest=false \
+            boot-op6t-debian13-userdata.img userdata-plasma-mobile.img.gz \
+            SHA256SUMS kernel-out/linux-image-*.deb
