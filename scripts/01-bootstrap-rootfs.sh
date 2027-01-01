@@ -12,11 +12,15 @@ if [ "$(uname -m)" = "aarch64" ]; then
 else
   command -v qemu-aarch64-static >/dev/null || { echo "缺 qemu-user-static"; exit 1; }
 fi
+# CI 运行器默认非 root，需 sudo；本地 root 时为空
+SUDO=""
+[ "$(id -u)" != 0 ] && SUDO="sudo"
 
 rm -rf "$NEW"
-debootstrap --arch=arm64 --foreign --variant=minbase \
+$SUDO debootstrap --arch=arm64 --foreign --variant=minbase \
   --include=systemd-sysv,dbus,apt,apt-utils,dpkg,locales,sudo,nano,curl,wget,ca-certificates,iproute2,netbase,kmod,udev,initramfs-tools-core,file,whiptail \
   trixie "$NEW" "$MIRROR"
+$SUDO chown -R "$(id -u):$(id -g)" "$NEW"
 
 # 第二阶段准备（跨架构时才需要 qemu；GitHub ubuntu-arm 原生运行器直接跳过）
 mkdir -p "$NEW/etc/apt/apt.conf.d" "$NEW/etc/dpkg/dpkg.cfg.d"
@@ -43,11 +47,12 @@ fi
 echo "=== 第二阶段 ==="
 if [ "$NATIVE" = 1 ]; then
   # 原生 arm64：直接 chroot，最可靠
-  mount -t proc proc "$NEW/proc" 2>/dev/null || true
-  mount --rbind /dev "$NEW/dev" 2>/dev/null || true
-  mount -t sysfs sys "$NEW/sys" 2>/dev/null || true
-  DEBIAN_FRONTEND=noninteractive chroot "$NEW" /debootstrap/debootstrap --second-stage
-  umount -R "$NEW/dev" "$NEW/sys" "$NEW/proc" 2>/dev/null || true
+  $SUDO mount -t proc proc "$NEW/proc" 2>/dev/null || true
+  $SUDO mount --rbind /dev "$NEW/dev" 2>/dev/null || true
+  $SUDO mount -t sysfs sys "$NEW/sys" 2>/dev/null || true
+  DEBIAN_FRONTEND=noninteractive $SUDO chroot "$NEW" /debootstrap/debootstrap --second-stage
+  $SUDO umount -R "$NEW/dev" "$NEW/sys" "$NEW/proc" 2>/dev/null || true
+  $SUDO chown -R "$(id -u):$(id -g)" "$NEW" 2>/dev/null || true
 else
   # 跨架构：proot + qemu
   DEBOOTSTRAP_DIR=/debootstrap DEBIAN_FRONTEND=noninteractive \

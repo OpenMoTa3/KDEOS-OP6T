@@ -122,4 +122,9 @@ echo "=== 7. 收尾 ==="
 printf '127.0.1.1\top6t-mobile\n' >> "$R/etc/hosts"
 rm -rf "$R/usr/bin/qemu-aarch64-static" "$R/debootstrap"
 
+# CI 非 root 构建时，恢复镜像内文件属主为 root（打包前必须）
+if [ "$(id -u)" != 0 ]; then
+  sudo chown -R 0:0 "$R"
+fi
+
 echo "DONE"
