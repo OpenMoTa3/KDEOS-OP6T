@@ -137,9 +137,25 @@ elif [ "$(uname -m)" = "aarch64" ]; then
   mount --rbind /sys "$R/sys" 2>/dev/null || true
 fi
 pr /usr/bin/flatpak remote-add --if-not-exists --system flathub https://dl.flathub.org/repo/flathub.flatpakrepo || true
+# 递归卸载 $base 下所有挂载（含 rbind 带进来的子挂载），带校验重试；
+# 卸载失败会污染后续 chown，这里必须失败即报错，不允许静默吞错
+umount_tree() {
+  local base="$1" i remaining mp
+  for i in 1 2 3 4 5; do
+    remaining=$(grep -F "$base" /proc/self/mounts | wc -l)
+    [ "$remaining" -eq 0 ] && return 0
+    echo "  卸载 $base 下 $remaining 个挂载（第 $i 轮）"
+    grep -F "$base" /proc/self/mounts | awk '{print $2}' | sort -r | \
+      while read -r mp; do
+        sudo umount "$mp" 2>/dev/null || sudo umount -l "$mp" 2>/dev/null || true
+      done
+  done
+  return 1
+}
+
 if [ "$(uname -m)" = "aarch64" ]; then
-  $SUDO umount -R "$R/sys" 2>/dev/null || $SUDO umount "$R/sys" 2>/dev/null || true
-  $SUDO umount "$R/proc" 2>/dev/null || true
+  umount_tree "$R/sys" || { echo "ERROR: $R/sys 仍有挂载未卸载" >&2; exit 1; }
+  umount_tree "$R/proc" || { echo "ERROR: $R/proc 仍有挂载未卸载" >&2; exit 1; }
 fi
 
 echo "=== 7. 收尾 ==="
