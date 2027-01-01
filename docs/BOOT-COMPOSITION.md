@@ -1,5 +1,13 @@
 # OnePlus 6T (fajita) Debian 13 启动镜像（boot）组成详解
 
+> ⚠️ **历史基线文档**：本文记录的是 2027-01-01 手工交付的预编译基线镜像
+>（sha256 `6cb3905a…`，ramdisk 里还带着 19.6M 的 op6t-driver-test 遗留）。
+> 现在的流水线（`.github/workflows/build.yml`）改为 **CI 从源码全量构建** boot：
+> 内核由 kernel.org tarball + `kernel/patches/` 编译，initramfs 源码在 `boot/initramfs/`
+>（已去掉 driver-test / gui-autostart，约 1M），组装脚本为 `boot/build-boot.sh`，
+> 产出由 `boot/verify-boot.sh` 校验。**新构建的镜像 sha256 不会等于本文档记录的基线值**，
+> 本文保留用于理解 boot 结构、头部布局与刷机注意事项。
+
 > 交付文件：`/workspace/op6t-share/boot-op6t-debian13-userdata.img`
 > 生成时间：2027-01-01 11:05（内核构建 2027-01-01 09:27）
 > 大小：21,774,336 字节（20.77 MiB）

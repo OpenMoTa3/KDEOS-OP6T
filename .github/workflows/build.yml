@@ -88,6 +88,9 @@ jobs:
           bash boot/build-boot.sh kernel-out/kernel.gz-dtb ramdisk.cpio.gz \
             boot-op6t-debian13-userdata.img
 
+      - name: Verify boot image
+        run: bash boot/verify-boot.sh boot-op6t-debian13-userdata.img
+
       # ── rootfs：debootstrap 从零生成 + Plasma Mobile ────────────
       - name: Bootstrap Debian 13 arm64 rootfs
         run: bash scripts/01-bootstrap-rootfs.sh mobile-rootfs
