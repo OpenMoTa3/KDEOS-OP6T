@@ -1,0 +1,448 @@
+diff --git a/drivers/gpu/drm/msm/adreno/a6xx_gmu.c b/drivers/gpu/drm/msm/adreno/a6xx_gmu.c
+index 161b360bf..31114cbd4 100644
+--- a/drivers/gpu/drm/msm/adreno/a6xx_gmu.c
++++ b/drivers/gpu/drm/msm/adreno/a6xx_gmu.c
+@@ -1752,14 +1752,19 @@ static int a6xx_gmu_rpmh_arc_votes_init(struct device *dev, u32 *votes,
+ 		}
+ 
+ 		if (j == pri_count) {
+-			DRM_DEV_ERROR(dev,
+-				      "Level %u not found in the RPMh list\n",
+-				      level);
+-			DRM_DEV_ERROR(dev, "Available levels:\n");
+-			for (j = 0; j < pri_count; j++)
+-				DRM_DEV_ERROR(dev, "  %u\n", pri[j]);
++			/* Requested level exceeds the RPMh table: vote for the highest entry */
++			u16 max = 0;
++
++			for (j = 0; j < pri_count; j++) {
++				if (pri[j] > max) {
++					max = pri[j];
++					pindex = j;
++				}
++			}
+ 
+-			return -EINVAL;
++			DRM_DEV_DEBUG(dev,
++				      "Level %u not in RPMh list, clamping to %u\n",
++				      level, max);
+ 		}
+ 
+ 		/*
+@@ -1822,14 +1827,19 @@ static int a6xx_gmu_rpmh_dep_votes_init(struct device *dev, u32 *votes,
+ 		}
+ 
+ 		if (j == count) {
+-			DRM_DEV_ERROR(dev,
+-				      "Mx Level %u not found in the RPMh list\n",
+-				      level);
+-			DRM_DEV_ERROR(dev, "Available levels:\n");
+-			for (j = 0; j < count; j++)
+-				DRM_DEV_ERROR(dev, "  %u\n", mx[j]);
++			/* Requested level exceeds the RPMh table: vote for the highest entry */
++			u16 max = 0;
++
++			for (j = 0; j < count; j++) {
++				if (mx[j] > max) {
++					max = mx[j];
++					index = j;
++				}
++			}
+ 
+-			return -EINVAL;
++			DRM_DEV_DEBUG(dev,
++				      "Mx Level %u not in RPMh list, clamping to %u\n",
++				      level, max);
+ 		}
+ 
+ 		/* Construct the vote */
+diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_crtc.c b/drivers/gpu/drm/msm/disp/dpu1/dpu_crtc.c
+index 42d0a529b..887b87413 100644
+--- a/drivers/gpu/drm/msm/disp/dpu1/dpu_crtc.c
++++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_crtc.c
+@@ -189,7 +189,7 @@ static u32 dpu_crtc_get_vblank_counter(struct drm_crtc *crtc)
+ {
+ 	struct drm_encoder *encoder = get_encoder_from_crtc(crtc);
+ 	if (!encoder) {
+-		DRM_ERROR("no encoder found for crtc %d\n", crtc->index);
++		DRM_DEBUG_DRIVER("no encoder found for crtc %d\n", crtc->index);
+ 		return 0;
+ 	}
+ 
+@@ -279,7 +279,7 @@ static bool dpu_crtc_get_scanout_position(struct drm_crtc *crtc,
+ 
+ 	encoder = get_encoder_from_crtc(crtc);
+ 	if (!encoder) {
+-		DRM_ERROR("no encoder found for crtc %d\n", pipe);
++		DRM_DEBUG_DRIVER("no encoder found for crtc %d\n", pipe);
+ 		return false;
+ 	}
+ 
+diff --git a/drivers/gpu/drm/msm/dsi/phy/dsi_phy.c b/drivers/gpu/drm/msm/dsi/phy/dsi_phy.c
+index 1fb3899b8..dd89a5d1e 100644
+--- a/drivers/gpu/drm/msm/dsi/phy/dsi_phy.c
++++ b/drivers/gpu/drm/msm/dsi/phy/dsi_phy.c
+@@ -696,7 +696,20 @@ static int dsi_phy_driver_probe(struct platform_device *pdev)
+ 		return dev_err_probe(dev, ret, "Unable to get iface clk\n");
+ 
+ 	if (phy->cfg->ops.pll_init) {
++		/*
++		 * PLL init touches the PHY/PLL registers, which requires the
++		 * interface (AHB) clock to be active. Hold a runtime PM
++		 * reference so pm_clk keeps "iface" enabled; otherwise the
++		 * register writes are lost and the first PLL prepare fails
++		 * to lock (seen as "DSI PLL lock failed, status=0x0").
++		 */
++		ret = pm_runtime_resume_and_get(dev);
++		if (ret)
++			return dev_err_probe(dev, ret,
++					     "failed to resume DSI PHY\n");
++
+ 		ret = phy->cfg->ops.pll_init(phy);
++		pm_runtime_put(dev);
+ 		if (ret)
+ 			return dev_err_probe(dev, ret,
+ 					     "PLL init failed; need separate clk driver\n");
+diff --git a/drivers/gpu/drm/msm/dsi/phy/dsi_phy_10nm.c b/drivers/gpu/drm/msm/dsi/phy/dsi_phy_10nm.c
+index ec486ff02..21b392b9a 100644
+--- a/drivers/gpu/drm/msm/dsi/phy/dsi_phy_10nm.c
++++ b/drivers/gpu/drm/msm/dsi/phy/dsi_phy_10nm.c
+@@ -4,6 +4,7 @@
+  */
+ 
+ #include <dt-bindings/clock/qcom,dsi-phy-28nm.h>
++#include <linux/bitfield.h>
+ #include <linux/clk.h>
+ #include <linux/clk-provider.h>
+ #include <linux/iopoll.h>
+@@ -77,6 +78,16 @@ struct dsi_pll_10nm {
+ 	/* protects REG_DSI_10nm_PHY_CMN_CLK_CFG0 register */
+ 	spinlock_t postdiv_lock;
+ 
++	/* protects REG_DSI_10nm_PHY_CMN_CLK_CFG1 register */
++	spinlock_t pclk_mux_lock;
++
++	/*
++	 * protects REG_DSI_10nm_PHY_CMN_CTRL_0 register and pll_enable_cnt
++	 * member
++	 */
++	spinlock_t pll_enable_lock;
++	int pll_enable_cnt;
++
+ 	struct pll_10nm_cached_state cached_state;
+ 
+ 	struct dsi_pll_10nm *slave;
+@@ -102,6 +113,9 @@ struct dsi_phy_10nm_tuning_cfg {
+  */
+ static struct dsi_pll_10nm *pll_10nm_list[DSI_MAX];
+ 
++static void dsi_pll_enable_pll_bias(struct dsi_pll_10nm *pll);
++static void dsi_pll_disable_pll_bias(struct dsi_pll_10nm *pll);
++
+ static void dsi_pll_setup_config(struct dsi_pll_config *config)
+ {
+ 	config->ssc_freq = 31500;
+@@ -254,6 +268,7 @@ static int dsi_pll_10nm_vco_set_rate(struct clk_hw *hw, unsigned long rate,
+ 	struct dsi_pll_10nm *pll_10nm = to_pll_10nm(hw);
+ 	struct dsi_pll_config config;
+ 
++	dsi_pll_enable_pll_bias(pll_10nm);
+ 	DBG("DSI PLL%d rate=%lu, parent's=%lu", pll_10nm->phy->id, rate,
+ 	    parent_rate);
+ 
+@@ -271,6 +286,7 @@ static int dsi_pll_10nm_vco_set_rate(struct clk_hw *hw, unsigned long rate,
+ 
+ 	dsi_pll_ssc_commit(pll_10nm, &config);
+ 
++	dsi_pll_disable_pll_bias(pll_10nm);
+ 	/* flush, ensure all register writes are done*/
+ 	wmb();
+ 
+@@ -300,36 +316,87 @@ static int dsi_pll_10nm_lock_status(struct dsi_pll_10nm *pll)
+ 
+ static void dsi_pll_disable_pll_bias(struct dsi_pll_10nm *pll)
+ {
+-	u32 data = readl(pll->phy->base + REG_DSI_10nm_PHY_CMN_CTRL_0);
++	unsigned long flags;
++	u32 data;
++
++	spin_lock_irqsave(&pll->pll_enable_lock, flags);
++	--pll->pll_enable_cnt;
++	if (pll->pll_enable_cnt < 0) {
++		spin_unlock_irqrestore(&pll->pll_enable_lock, flags);
++		DRM_DEV_ERROR_RATELIMITED(&pll->phy->pdev->dev,
++					  "bug: imbalance in disabling PLL bias\n");
++		return;
++	} else if (pll->pll_enable_cnt > 0) {
++		spin_unlock_irqrestore(&pll->pll_enable_lock, flags);
++		return;
++	} /* else: == 0 */
++
++	data = readl(pll->phy->base + REG_DSI_10nm_PHY_CMN_CTRL_0);
++	data &= ~(DSI_10nm_PHY_CMN_CTRL_0_DIGTOP_PWRDN_B |
++		  DSI_10nm_PHY_CMN_CTRL_0_PLL_SHUTDOWNB);
+ 
+ 	writel(0, pll->phy->pll_base + REG_DSI_10nm_PHY_PLL_SYSTEM_MUXES);
+-	writel(data & ~BIT(5), pll->phy->base + REG_DSI_10nm_PHY_CMN_CTRL_0);
++	writel(data, pll->phy->base + REG_DSI_10nm_PHY_CMN_CTRL_0);
++	spin_unlock_irqrestore(&pll->pll_enable_lock, flags);
+ 	ndelay(250);
+ }
+ 
+ static void dsi_pll_enable_pll_bias(struct dsi_pll_10nm *pll)
+ {
+-	u32 data = readl(pll->phy->base + REG_DSI_10nm_PHY_CMN_CTRL_0);
++	unsigned long flags;
++	u32 data;
++
++	spin_lock_irqsave(&pll->pll_enable_lock, flags);
++	if (pll->pll_enable_cnt++) {
++		spin_unlock_irqrestore(&pll->pll_enable_lock, flags);
++		WARN_ON(pll->pll_enable_cnt == INT_MAX);
++		return;
++	}
++
++	data = readl(pll->phy->base + REG_DSI_10nm_PHY_CMN_CTRL_0);
++	data |= DSI_10nm_PHY_CMN_CTRL_0_DIGTOP_PWRDN_B |
++		DSI_10nm_PHY_CMN_CTRL_0_PLL_SHUTDOWNB;
++	writel(data, pll->phy->base + REG_DSI_10nm_PHY_CMN_CTRL_0);
+ 
+-	writel(data | BIT(5), pll->phy->base + REG_DSI_10nm_PHY_CMN_CTRL_0);
+ 	writel(0xc0, pll->phy->pll_base + REG_DSI_10nm_PHY_PLL_SYSTEM_MUXES);
++	spin_unlock_irqrestore(&pll->pll_enable_lock, flags);
+ 	ndelay(250);
+ }
+ 
+-static void dsi_pll_disable_global_clk(struct dsi_pll_10nm *pll)
++static void dsi_pll_cmn_clk_cfg0_write(struct dsi_pll_10nm *pll, u32 val)
+ {
++	unsigned long flags;
++
++	spin_lock_irqsave(&pll->postdiv_lock, flags);
++	writel(val, pll->phy->base + REG_DSI_10nm_PHY_CMN_CLK_CFG0);
++	spin_unlock_irqrestore(&pll->postdiv_lock, flags);
++}
++
++static void dsi_pll_cmn_clk_cfg1_update(struct dsi_pll_10nm *pll, u32 mask,
++					u32 val)
++{
++	unsigned long flags;
+ 	u32 data;
+ 
++	spin_lock_irqsave(&pll->pclk_mux_lock, flags);
+ 	data = readl(pll->phy->base + REG_DSI_10nm_PHY_CMN_CLK_CFG1);
+-	writel(data & ~BIT(5), pll->phy->base + REG_DSI_10nm_PHY_CMN_CLK_CFG1);
++	data &= ~mask;
++	data |= val & mask;
++
++	writel(data, pll->phy->base + REG_DSI_10nm_PHY_CMN_CLK_CFG1);
++	spin_unlock_irqrestore(&pll->pclk_mux_lock, flags);
++}
++
++static void dsi_pll_disable_global_clk(struct dsi_pll_10nm *pll)
++{
++	dsi_pll_cmn_clk_cfg1_update(pll, DSI_10nm_PHY_CMN_CLK_CFG1_CLK_EN, 0);
+ }
+ 
+ static void dsi_pll_enable_global_clk(struct dsi_pll_10nm *pll)
+ {
+-	u32 data;
++	u32 cfg_1 = DSI_10nm_PHY_CMN_CLK_CFG1_CLK_EN;
+ 
+-	data = readl(pll->phy->base + REG_DSI_10nm_PHY_CMN_CLK_CFG1);
+-	writel(data | BIT(5), pll->phy->base + REG_DSI_10nm_PHY_CMN_CLK_CFG1);
++	dsi_pll_cmn_clk_cfg1_update(pll, cfg_1, cfg_1);
+ }
+ 
+ static int dsi_pll_10nm_vco_prepare(struct clk_hw *hw)
+@@ -417,6 +484,7 @@ static unsigned long dsi_pll_10nm_vco_recalc_rate(struct clk_hw *hw,
+ 	u32 dec;
+ 	u64 pll_freq, tmp64;
+ 
++	dsi_pll_enable_pll_bias(pll_10nm);
+ 	dec = readl(base + REG_DSI_10nm_PHY_PLL_DECIMAL_DIV_START_1);
+ 	dec &= 0xff;
+ 
+@@ -441,6 +509,8 @@ static unsigned long dsi_pll_10nm_vco_recalc_rate(struct clk_hw *hw,
+ 	DBG("DSI PLL%d returning vco rate = %lu, dec = %x, frac = %x",
+ 	    pll_10nm->phy->id, (unsigned long)vco_rate, dec, frac);
+ 
++	dsi_pll_disable_pll_bias(pll_10nm);
++
+ 	return (unsigned long)vco_rate;
+ }
+ 
+@@ -474,17 +544,19 @@ static void dsi_10nm_pll_save_state(struct msm_dsi_phy *phy)
+ 	void __iomem *phy_base = pll_10nm->phy->base;
+ 	u32 cmn_clk_cfg0, cmn_clk_cfg1;
+ 
++	dsi_pll_enable_pll_bias(pll_10nm);
+ 	cached->pll_out_div = readl(pll_10nm->phy->pll_base +
+ 			REG_DSI_10nm_PHY_PLL_PLL_OUTDIV_RATE);
+ 	cached->pll_out_div &= 0x3;
+ 
+ 	cmn_clk_cfg0 = readl(phy_base + REG_DSI_10nm_PHY_CMN_CLK_CFG0);
+-	cached->bit_clk_div = cmn_clk_cfg0 & 0xf;
+-	cached->pix_clk_div = (cmn_clk_cfg0 & 0xf0) >> 4;
++	cached->bit_clk_div = FIELD_GET(DSI_10nm_PHY_CMN_CLK_CFG0_DIV_CTRL_3_0__MASK, cmn_clk_cfg0);
++	cached->pix_clk_div = FIELD_GET(DSI_10nm_PHY_CMN_CLK_CFG0_DIV_CTRL_7_4__MASK, cmn_clk_cfg0);
+ 
+ 	cmn_clk_cfg1 = readl(phy_base + REG_DSI_10nm_PHY_CMN_CLK_CFG1);
+-	cached->pll_mux = cmn_clk_cfg1 & 0x3;
++	cached->pll_mux = FIELD_GET(DSI_10nm_PHY_CMN_CLK_CFG1_DSICLK_SEL__MASK, cmn_clk_cfg1);
+ 
++	dsi_pll_disable_pll_bias(pll_10nm);
+ 	DBG("DSI PLL%d outdiv %x bit_clk_div %x pix_clk_div %x pll_mux %x",
+ 	    pll_10nm->phy->id, cached->pll_out_div, cached->bit_clk_div,
+ 	    cached->pix_clk_div, cached->pll_mux);
+@@ -494,7 +566,6 @@ static int dsi_10nm_pll_restore_state(struct msm_dsi_phy *phy)
+ {
+ 	struct dsi_pll_10nm *pll_10nm = to_pll_10nm(phy->vco_hw);
+ 	struct pll_10nm_cached_state *cached = &pll_10nm->cached_state;
+-	void __iomem *phy_base = pll_10nm->phy->base;
+ 	u32 val;
+ 	int ret;
+ 
+@@ -503,13 +574,11 @@ static int dsi_10nm_pll_restore_state(struct msm_dsi_phy *phy)
+ 	val |= cached->pll_out_div;
+ 	writel(val, pll_10nm->phy->pll_base + REG_DSI_10nm_PHY_PLL_PLL_OUTDIV_RATE);
+ 
+-	writel(cached->bit_clk_div | (cached->pix_clk_div << 4),
+-	       phy_base + REG_DSI_10nm_PHY_CMN_CLK_CFG0);
+-
+-	val = readl(phy_base + REG_DSI_10nm_PHY_CMN_CLK_CFG1);
+-	val &= ~0x3;
+-	val |= cached->pll_mux;
+-	writel(val, phy_base + REG_DSI_10nm_PHY_CMN_CLK_CFG1);
++	dsi_pll_cmn_clk_cfg0_write(pll_10nm,
++				   DSI_10nm_PHY_CMN_CLK_CFG0_DIV_CTRL_3_0(cached->bit_clk_div) |
++				   DSI_10nm_PHY_CMN_CLK_CFG0_DIV_CTRL_7_4(cached->pix_clk_div));
++	dsi_pll_cmn_clk_cfg1_update(pll_10nm, DSI_10nm_PHY_CMN_CLK_CFG1_DSICLK_SEL__MASK,
++				    cached->pll_mux);
+ 
+ 	ret = dsi_pll_10nm_vco_set_rate(phy->vco_hw,
+ 			pll_10nm->vco_current_rate,
+@@ -528,7 +597,6 @@ static int dsi_10nm_pll_restore_state(struct msm_dsi_phy *phy)
+ static int dsi_10nm_set_usecase(struct msm_dsi_phy *phy)
+ {
+ 	struct dsi_pll_10nm *pll_10nm = to_pll_10nm(phy->vco_hw);
+-	void __iomem *base = phy->base;
+ 	u32 data = 0x0;	/* internal PLL */
+ 
+ 	DBG("DSI PLL%d", pll_10nm->phy->id);
+@@ -547,7 +615,8 @@ static int dsi_10nm_set_usecase(struct msm_dsi_phy *phy)
+ 	}
+ 
+ 	/* set PLL src */
+-	writel(data << 2, base + REG_DSI_10nm_PHY_CMN_CLK_CFG1);
++	dsi_pll_cmn_clk_cfg1_update(pll_10nm, DSI_10nm_PHY_CMN_CLK_CFG1_BITCLK_SEL__MASK,
++				    DSI_10nm_PHY_CMN_CLK_CFG1_BITCLK_SEL(data));
+ 
+ 	return 0;
+ }
+@@ -647,7 +716,8 @@ static int pll_10nm_register(struct dsi_pll_10nm *pll_10nm, struct clk_hw **prov
+ 				pll_out_div,
+ 				pll_post_out_div,
+ 			}), 4, 0, pll_10nm->phy->base +
+-				REG_DSI_10nm_PHY_CMN_CLK_CFG1, 0, 2, 0, NULL);
++				REG_DSI_10nm_PHY_CMN_CLK_CFG1,
++				0, 2, 0, &pll_10nm->pclk_mux_lock);
+ 	if (IS_ERR(pclk_mux)) {
+ 		ret = PTR_ERR(pclk_mux);
+ 		goto fail;
+@@ -688,8 +758,11 @@ static int dsi_pll_10nm_init(struct msm_dsi_phy *phy)
+ 	pll_10nm_list[phy->id] = pll_10nm;
+ 
+ 	spin_lock_init(&pll_10nm->postdiv_lock);
++	spin_lock_init(&pll_10nm->pclk_mux_lock);
++	spin_lock_init(&pll_10nm->pll_enable_lock);
+ 
+ 	pll_10nm->phy = phy;
++	phy->pll_data = pll_10nm;
+ 
+ 	ret = pll_10nm_register(pll_10nm, phy->provided_clocks->hws);
+ 	if (ret) {
+@@ -795,7 +868,9 @@ static int dsi_10nm_phy_enable(struct msm_dsi_phy *phy,
+ 	u32 const delay_us = 5;
+ 	u32 const timeout_us = 1000;
+ 	struct msm_dsi_dphy_timing *timing = &phy->timing;
++	struct dsi_pll_10nm *pll = phy->pll_data;
+ 	void __iomem *base = phy->base;
++	unsigned long flags;
+ 	struct dsi_phy_10nm_tuning_cfg *tuning_cfg = phy->tuning_cfg;
+ 	u32 data;
+ 
+@@ -819,9 +894,14 @@ static int dsi_10nm_phy_enable(struct msm_dsi_phy *phy,
+ 		return -EINVAL;
+ 	}
+ 
++	spin_lock_irqsave(&pll->pll_enable_lock, flags);
++	pll->pll_enable_cnt = 1;
+ 	/* de-assert digital and pll power down */
+-	data = BIT(6) | BIT(5);
++	data = DSI_10nm_PHY_CMN_CTRL_0_DIGTOP_PWRDN_B |
++	       DSI_10nm_PHY_CMN_CTRL_0_PLL_SHUTDOWNB;
+ 	writel(data, base + REG_DSI_10nm_PHY_CMN_CTRL_0);
++	writel(0xc0, pll->phy->pll_base + REG_DSI_10nm_PHY_PLL_SYSTEM_MUXES);
++	spin_unlock_irqrestore(&pll->pll_enable_lock, flags);
+ 
+ 	/* Assert PLL core reset */
+ 	writel(0x00, base + REG_DSI_10nm_PHY_CMN_PLL_CNTRL);
+@@ -884,7 +964,9 @@ static int dsi_10nm_phy_enable(struct msm_dsi_phy *phy,
+ 
+ static void dsi_10nm_phy_disable(struct msm_dsi_phy *phy)
+ {
++	struct dsi_pll_10nm *pll = phy->pll_data;
+ 	void __iomem *base = phy->base;
++	unsigned long flags;
+ 	u32 data;
+ 
+ 	DBG("");
+@@ -900,8 +982,12 @@ static void dsi_10nm_phy_disable(struct msm_dsi_phy *phy)
+ 	writel(data, base + REG_DSI_10nm_PHY_CMN_CTRL_0);
+ 	writel(0, base + REG_DSI_10nm_PHY_CMN_LANE_CTRL0);
+ 
++	spin_lock_irqsave(&pll->pll_enable_lock, flags);
++	pll->pll_enable_cnt = 0;
+ 	/* Turn off all PHY blocks */
+ 	writel(0x00, base + REG_DSI_10nm_PHY_CMN_CTRL_0);
++	spin_unlock_irqrestore(&pll->pll_enable_lock, flags);
++
+ 	/* make sure phy is turned off */
+ 	wmb();
+ 
+diff --git a/drivers/gpu/drm/msm/registers/display/dsi_phy_10nm.xml b/drivers/gpu/drm/msm/registers/display/dsi_phy_10nm.xml
+index 874c3db3e..bd5cd769a 100644
+--- a/drivers/gpu/drm/msm/registers/display/dsi_phy_10nm.xml
++++ b/drivers/gpu/drm/msm/registers/display/dsi_phy_10nm.xml
+@@ -9,12 +9,27 @@ xsi:schemaLocation="https://gitlab.freedesktop.org/freedreno/ rules-fd.xsd">
+ 	<reg32 offset="0x00004" name="REVISION_ID1"/>
+ 	<reg32 offset="0x00008" name="REVISION_ID2"/>
+ 	<reg32 offset="0x0000c" name="REVISION_ID3"/>
+-	<reg32 offset="0x00010" name="CLK_CFG0"/>
+-	<reg32 offset="0x00014" name="CLK_CFG1"/>
++	<reg32 offset="0x00010" name="CLK_CFG0">
++		<bitfield name="DIV_CTRL_3_0" low="0" high="3" type="uint"/>
++		<bitfield name="DIV_CTRL_7_4" low="4" high="7" type="uint"/>
++	</reg32>
++	<reg32 offset="0x00014" name="CLK_CFG1">
++		<bitfield name="CLK_EN" pos="5" type="boolean"/>
++		<bitfield name="BITCLK_SEL" low="2" high="3" type="uint"/>
++		<bitfield name="DSICLK_SEL" low="0" high="1" type="uint"/>
++	</reg32>
+ 	<reg32 offset="0x00018" name="GLBL_CTRL"/>
+ 	<reg32 offset="0x0001c" name="RBUF_CTRL"/>
+ 	<reg32 offset="0x00020" name="VREG_CTRL"/>
+-	<reg32 offset="0x00024" name="CTRL_0"/>
++	<reg32 offset="0x00024" name="CTRL_0">
++		<bitfield name="DIGTOP_PWRDN_B" pos="6" type="boolean"/>
++		<bitfield name="PLL_SHUTDOWNB" pos="5" type="boolean"/>
++		<bitfield name="DLN3_SHUTDOWNB" pos="4" type="boolean"/>
++		<bitfield name="DLN2_SHUTDOWNB" pos="3" type="boolean"/>
++		<bitfield name="CLK_SHUTDOWNB" pos="2" type="boolean"/>
++		<bitfield name="DLN1_SHUTDOWNB" pos="1" type="boolean"/>
++		<bitfield name="DLN0_SHUTDOWNB" pos="0" type="boolean"/>
++	</reg32>
+ 	<reg32 offset="0x00028" name="CTRL_1"/>
+ 	<reg32 offset="0x0002c" name="CTRL_2"/>
+ 	<reg32 offset="0x00030" name="LANE_CFG0"/>

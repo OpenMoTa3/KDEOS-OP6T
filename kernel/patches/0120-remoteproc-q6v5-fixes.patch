@@ -1,0 +1,97 @@
+diff --git a/drivers/remoteproc/qcom_q6v5_mss.c b/drivers/remoteproc/qcom_q6v5_mss.c
+index 438eff677..fb2a05c0f 100644
+--- a/drivers/remoteproc/qcom_q6v5_mss.c
++++ b/drivers/remoteproc/qcom_q6v5_mss.c
+@@ -164,6 +164,8 @@ struct qcom_mss_reg_res {
+ 
+ struct rproc_hexagon_res {
+ 	const char *hexagon_mba_image;
++	const char *rproc_name;
++	bool auto_boot;
+ 	struct qcom_mss_reg_res *proxy_supply;
+ 	struct qcom_mss_reg_res *fallback_proxy_supply;
+ 	struct qcom_mss_reg_res *active_supply;
+@@ -2190,14 +2192,15 @@ static int q6v5_probe(struct platform_device *pdev)
+ 		return ret;
+ 	}
+ 
+-	rproc = devm_rproc_alloc(&pdev->dev, pdev->name, &q6v5_ops,
+-				 mba_image, sizeof(*qproc));
++	rproc = devm_rproc_alloc(&pdev->dev,
++				 desc->rproc_name ? desc->rproc_name : pdev->name,
++				 &q6v5_ops, mba_image, sizeof(*qproc));
+ 	if (!rproc) {
+ 		dev_err(&pdev->dev, "failed to allocate rproc\n");
+ 		return -ENOMEM;
+ 	}
+ 
+-	rproc->auto_boot = false;
++	rproc->auto_boot = desc->auto_boot;
+ 	rproc_coredump_set_elf_info(rproc, ELFCLASS32, EM_NONE);
+ 
+ 	qproc = rproc->priv;
+@@ -2445,6 +2448,8 @@ static const struct rproc_hexagon_res sdm660_mss = {
+ 
+ static const struct rproc_hexagon_res sdm845_mss = {
+ 	.hexagon_mba_image = "mba.mbn",
++	.rproc_name = "modem",
++	.auto_boot = true,
+ 	.proxy_clk_names = (char*[]){
+ 			"xo",
+ 			"prng",
+diff --git a/drivers/remoteproc/qcom_q6v5_pas.c b/drivers/remoteproc/qcom_q6v5_pas.c
+index a005546c2..2fe62e0aa 100644
+--- a/drivers/remoteproc/qcom_q6v5_pas.c
++++ b/drivers/remoteproc/qcom_q6v5_pas.c
+@@ -170,6 +170,8 @@ static int qcom_pas_pds_enable(struct qcom_pas *pas, struct device **pds,
+ 		dev_pm_genpd_set_performance_state(pds[i], INT_MAX);
+ 		ret = pm_runtime_get_sync(pds[i]);
+ 		if (ret < 0) {
++			dev_err(pas->dev, "failed to enable power domain %d: %d\n",
++				i, ret);
+ 			pm_runtime_put_noidle(pds[i]);
+ 			dev_pm_genpd_set_performance_state(pds[i], 0);
+ 			goto unroll_pd_votes;
+@@ -287,16 +289,22 @@ static int qcom_pas_start(struct rproc *rproc)
+ 		return ret;
+ 
+ 	ret = qcom_pas_pds_enable(pas, pas->proxy_pds, pas->proxy_pd_count);
+-	if (ret < 0)
++	if (ret < 0) {
++		dev_err(pas->dev, "failed to enable proxy power domains: %d\n", ret);
+ 		goto disable_irqs;
++	}
+ 
+ 	ret = clk_prepare_enable(pas->xo);
+-	if (ret)
++	if (ret) {
++		dev_err(pas->dev, "failed to enable xo clock: %d\n", ret);
+ 		goto disable_proxy_pds;
++	}
+ 
+ 	ret = clk_prepare_enable(pas->aggre2_clk);
+-	if (ret)
++	if (ret) {
++		dev_err(pas->dev, "failed to enable aggre2 clock: %d\n", ret);
+ 		goto disable_xo_clk;
++	}
+ 
+ 	if (pas->cx_supply) {
+ 		ret = regulator_enable(pas->cx_supply);
+diff --git a/drivers/remoteproc/remoteproc_core.c b/drivers/remoteproc/remoteproc_core.c
+index 263e12f02..f7e32e40c 100644
+--- a/drivers/remoteproc/remoteproc_core.c
++++ b/drivers/remoteproc/remoteproc_core.c
+@@ -1672,8 +1672,11 @@ static int rproc_attach(struct rproc *rproc)
+ static void rproc_auto_boot_callback(const struct firmware *fw, void *context)
+ {
+ 	struct rproc *rproc = context;
++	int ret;
+ 
+-	rproc_boot(rproc);
++	ret = rproc_boot(rproc);
++	if (ret)
++		dev_err(&rproc->dev, "auto boot failed: %d\n", ret);
+ 
+ 	release_firmware(fw);
+ }

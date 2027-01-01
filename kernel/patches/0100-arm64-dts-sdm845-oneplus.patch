@@ -1,0 +1,127 @@
+diff --git a/arch/arm64/boot/dts/qcom/sdm845-oneplus-common.dtsi b/arch/arm64/boot/dts/qcom/sdm845-oneplus-common.dtsi
+index 4ef5e00aa..23952628f 100644
+--- a/arch/arm64/boot/dts/qcom/sdm845-oneplus-common.dtsi
++++ b/arch/arm64/boot/dts/qcom/sdm845-oneplus-common.dtsi
+@@ -1603,6 +1603,10 @@ &wcd9340 {
+ 	vdd-tx-supply = <&vreg_s4a_1p8>;
+ 	vdd-rx-supply = <&vreg_s4a_1p8>;
+ 	vdd-io-supply = <&vreg_s4a_1p8>;
++
++	qcom,mbhc-buttons-vthreshold-microvolt = <75000 150000 237000 500000 500000 500000 500000 500000>;
++	qcom,mbhc-headset-vthreshold-microvolt = <1700000>;
++	qcom,mbhc-headphone-vthreshold-microvolt = <50000>;
+ };
+ 
+ &wifi {
+diff --git a/arch/arm64/boot/dts/qcom/sdm845-oneplus-enchilada.dts b/arch/arm64/boot/dts/qcom/sdm845-oneplus-enchilada.dts
+index 5f01115e2..f523878b8 100644
+--- a/arch/arm64/boot/dts/qcom/sdm845-oneplus-enchilada.dts
++++ b/arch/arm64/boot/dts/qcom/sdm845-oneplus-enchilada.dts
+@@ -17,6 +17,7 @@ battery: battery {
+ 		compatible = "simple-battery";
+ 
+ 		charge-full-design-microamp-hours = <3300000>;
++		energy-full-design-microwatt-hours = <12705000>;
+ 		voltage-min-design-microvolt = <3400000>;
+ 		voltage-max-design-microvolt = <4400000>;
+ 
+diff --git a/arch/arm64/boot/dts/qcom/sdm845-oneplus-fajita.dts b/arch/arm64/boot/dts/qcom/sdm845-oneplus-fajita.dts
+index 7ffcad24d..f1b23e521 100644
+--- a/arch/arm64/boot/dts/qcom/sdm845-oneplus-fajita.dts
++++ b/arch/arm64/boot/dts/qcom/sdm845-oneplus-fajita.dts
+@@ -16,6 +16,7 @@ battery: battery {
+ 		compatible = "simple-battery";
+ 
+ 		charge-full-design-microamp-hours = <3700000>;
++		energy-full-design-microwatt-hours = <14245000>;
+ 		voltage-min-design-microvolt = <3400000>;
+ 		voltage-max-design-microvolt = <4400000>;
+ 
+diff --git a/arch/arm64/boot/dts/qcom/sdm845.dtsi b/arch/arm64/boot/dts/qcom/sdm845.dtsi
+index 633b7cce6..104a7e4af 100644
+--- a/arch/arm64/boot/dts/qcom/sdm845.dtsi
++++ b/arch/arm64/boot/dts/qcom/sdm845.dtsi
+@@ -866,22 +866,22 @@ venus_mem: venus@95800000 {
+ 		};
+ 
+ 		cdsp_mem: cdsp@95d00000 {
+-			reg = <0 0x95d00000 0 0x800000>;
++			reg = <0 0x95d00000 0 0x900000>;
+ 			no-map;
+ 		};
+ 
+-		mba_region: mba@96500000 {
+-			reg = <0 0x96500000 0 0x200000>;
++		mba_region: mba@96600000 {
++			reg = <0 0x96600000 0 0x200000>;
+ 			no-map;
+ 		};
+ 
+-		slpi_mem: slpi@96700000 {
+-			reg = <0 0x96700000 0 0x1400000>;
++		slpi_mem: slpi@96800000 {
++			reg = <0 0x96800000 0 0x1400000>;
+ 			no-map;
+ 		};
+ 
+-		spss_mem: spss@97b00000 {
+-			reg = <0 0x97b00000 0 0x100000>;
++		spss_mem: spss@97c00000 {
++			reg = <0 0x97c00000 0 0x100000>;
+ 			no-map;
+ 		};
+ 
+@@ -940,13 +940,11 @@ apr {
+ 				service@3 {
+ 					reg = <APR_SVC_ADSP_CORE>;
+ 					compatible = "qcom,q6core";
+-					qcom,protection-domain = "avs/audio", "msm/adsp/audio_pd";
+ 				};
+ 
+ 				q6afe: service@4 {
+ 					compatible = "qcom,q6afe";
+ 					reg = <APR_SVC_AFE>;
+-					qcom,protection-domain = "avs/audio", "msm/adsp/audio_pd";
+ 					q6afedai: dais {
+ 						compatible = "qcom,q6afe-dais";
+ 						#address-cells = <1>;
+@@ -958,7 +956,6 @@ q6afedai: dais {
+ 				q6asm: service@7 {
+ 					compatible = "qcom,q6asm";
+ 					reg = <APR_SVC_ASM>;
+-					qcom,protection-domain = "avs/audio", "msm/adsp/audio_pd";
+ 					q6asmdai: dais {
+ 						compatible = "qcom,q6asm-dais";
+ 						#address-cells = <1>;
+@@ -971,7 +968,6 @@ q6asmdai: dais {
+ 				q6adm: service@8 {
+ 					compatible = "qcom,q6adm";
+ 					reg = <APR_SVC_ADM>;
+-					qcom,protection-domain = "avs/audio", "msm/adsp/audio_pd";
+ 					q6routing: routing {
+ 						compatible = "qcom,q6adm-routing";
+ 						#sound-dai-cells = <0>;
+@@ -982,7 +978,6 @@ q6mvm: apr-service@9 {
+ 					compatible = "qcom,q6mvm";
+ 					reg = <APR_SVC_ADSP_MVM>;
+ 
+-					qcom,protection-domain = "avs/audio", "msm/adsp/audio_pd";
+ 
+ 					status = "disabled";
+ 
+@@ -998,7 +993,6 @@ q6cvs: apr-service@a {
+ 					compatible = "qcom,q6cvs";
+ 					reg = <APR_SVC_ADSP_CVS>;
+ 
+-					qcom,protection-domain = "avs/audio", "msm/adsp/audio_pd";
+ 
+ 					status = "disabled";
+ 				};
+@@ -1007,7 +1001,6 @@ q6cvp: apr-service@b {
+ 					compatible = "qcom,q6cvp";
+ 					reg = <APR_SVC_ADSP_CVP>;
+ 
+-					qcom,protection-domain = "avs/audio", "msm/adsp/audio_pd";
+ 
+ 					status = "disabled";
+ 				};

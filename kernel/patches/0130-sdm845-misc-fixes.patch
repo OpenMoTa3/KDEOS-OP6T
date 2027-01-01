@@ -1,0 +1,411 @@
+diff --git a/drivers/slimbus/qcom-ngd-ctrl.c b/drivers/slimbus/qcom-ngd-ctrl.c
+index 6e8941571..e84e8ce54 100644
+--- a/drivers/slimbus/qcom-ngd-ctrl.c
++++ b/drivers/slimbus/qcom-ngd-ctrl.c
+@@ -168,6 +168,8 @@ struct qcom_slim_ngd_ctrl {
+ 	void *notifier;
+ 	struct pdr_handle *pdr;
+ 	enum qcom_slim_ngd_state state;
++	bool pdr_up;
++	bool registered;
+ 	dma_addr_t rx_phys_base;
+ 	dma_addr_t tx_phys_base;
+ 	void *rx_base;
+@@ -1352,8 +1354,10 @@ static int qcom_slim_ngd_enable(struct qcom_slim_ngd_ctrl *ctrl, bool enable)
+ 			return ret;
+ 		}
+ 
++		WRITE_ONCE(ctrl->registered, true);
+ 		dev_info(ctrl->dev, "SLIM controller Registered\n");
+ 	} else {
++		WRITE_ONCE(ctrl->registered, false);
+ 		qcom_slim_qmi_exit(ctrl);
+ 		slim_unregister_controller(&ctrl->ctrl);
+ 	}
+@@ -1450,17 +1454,43 @@ static void qcom_slim_ngd_down(struct qcom_slim_ngd_ctrl *ctrl)
+ static void qcom_slim_ngd_up_worker(struct work_struct *work)
+ {
+ 	struct qcom_slim_ngd_ctrl *ctrl;
++	int ret, retries = 10;
+ 
+ 	ctrl = container_of(work, struct qcom_slim_ngd_ctrl, ngd_up_work);
+ 
+-	/* Make sure qmi service is up before continuing */
+-	if (!wait_for_completion_interruptible_timeout(&ctrl->qmi_up,
+-						       msecs_to_jiffies(MSEC_PER_SEC))) {
+-		dev_err(ctrl->dev, "QMI wait timeout\n");
++	/* Already registered by an earlier PDR/SSR up notification. */
++	if (READ_ONCE(ctrl->registered))
+ 		return;
++
++	/*
++	 * Make sure qmi service is up before continuing. The ADSP can take
++	 * several seconds to register its QMI services after the PDR domain
++	 * has already reported up, so wait longer than the old 1 second and
++	 * keep polling the completion.
++	 */
++	for (;;) {
++		ret = wait_for_completion_interruptible_timeout(&ctrl->qmi_up,
++								msecs_to_jiffies(MSEC_PER_SEC));
++		if (ret > 0)
++			break;
++		if (ret < 0)
++			return;
++		if (READ_ONCE(ctrl->registered))
++			return;
++		if (!retries--) {
++			if (READ_ONCE(ctrl->registered))
++				dev_warn(ctrl->dev, "QMI service re-announcement timed out, SLIM controller already up\n");
++			else
++				dev_err(ctrl->dev, "QMI wait timeout\n");
++			return;
++		}
+ 	}
+ 
+ 	mutex_lock(&ctrl->ssr_lock);
++	if (!READ_ONCE(ctrl->pdr_up) || READ_ONCE(ctrl->registered)) {
++		mutex_unlock(&ctrl->ssr_lock);
++		return;
++	}
+ 	qcom_slim_ngd_enable(ctrl, true);
+ 	mutex_unlock(&ctrl->ssr_lock);
+ }
+@@ -1471,6 +1501,7 @@ static int qcom_slim_ngd_ssr_pdr_notify(struct qcom_slim_ngd_ctrl *ctrl,
+ 	switch (action) {
+ 	case QCOM_SSR_BEFORE_SHUTDOWN:
+ 	case SERVREG_SERVICE_STATE_DOWN:
++		WRITE_ONCE(ctrl->pdr_up, false);
+ 		if (ctrl->state != QCOM_SLIM_NGD_CTRL_DOWN) {
+ 			pm_runtime_get_noresume(ctrl->ctrl.dev);
+ 			ctrl->state = QCOM_SLIM_NGD_CTRL_DOWN;
+@@ -1480,6 +1511,7 @@ static int qcom_slim_ngd_ssr_pdr_notify(struct qcom_slim_ngd_ctrl *ctrl,
+ 		break;
+ 	case QCOM_SSR_AFTER_POWERUP:
+ 	case SERVREG_SERVICE_STATE_UP:
++		WRITE_ONCE(ctrl->pdr_up, true);
+ 		schedule_work(&ctrl->ngd_up_work);
+ 		break;
+ 	default:
+diff --git a/drivers/soundwire/qcom.c b/drivers/soundwire/qcom.c
+index 55678a30c..9f14ee09b 100644
+--- a/drivers/soundwire/qcom.c
++++ b/drivers/soundwire/qcom.c
+@@ -1444,7 +1444,7 @@ static int qcom_swrm_get_port_config(struct qcom_swrm_ctrl *ctrl)
+ 	ret = of_property_read_u32(np, "qcom,din-ports", &val);
+ 	if (!ret) { /* only if present */
+ 		if (val != ctrl->num_din_ports) {
+-			dev_err(ctrl->dev, "din-ports (%d) mismatch with controller (%d)",
++			dev_dbg(ctrl->dev, "din-ports (%d) mismatch with controller (%d)",
+ 				val, ctrl->num_din_ports);
+ 		}
+ 
+@@ -1454,7 +1454,7 @@ static int qcom_swrm_get_port_config(struct qcom_swrm_ctrl *ctrl)
+ 	ret = of_property_read_u32(np, "qcom,dout-ports", &val);
+ 	if (!ret) { /* only if present */
+ 		if (val != ctrl->num_dout_ports) {
+-			dev_err(ctrl->dev, "dout-ports (%d) mismatch with controller (%d)",
++			dev_dbg(ctrl->dev, "dout-ports (%d) mismatch with controller (%d)",
+ 				val, ctrl->num_dout_ports);
+ 		}
+ 
+diff --git a/drivers/usb/typec/tcpm/qcom/qcom_pmic_typec_pdphy.c b/drivers/usb/typec/tcpm/qcom/qcom_pmic_typec_pdphy.c
+index 926fa017e..e7efc927f 100644
+--- a/drivers/usb/typec/tcpm/qcom/qcom_pmic_typec_pdphy.c
++++ b/drivers/usb/typec/tcpm/qcom/qcom_pmic_typec_pdphy.c
+@@ -379,7 +379,7 @@ static irqreturn_t qcom_pmic_typec_pdphy_isr(int irq, void *dev_id)
+ 
+ 	switch (irq_data->virq) {
+ 	case PMIC_PDPHY_SIG_TX_IRQ:
+-		dev_err(dev, "isr: tx_sig\n");
++		dev_dbg(dev, "isr: tx_sig\n");
+ 		break;
+ 	case PMIC_PDPHY_SIG_RX_IRQ:
+ 		schedule_work(&pmic_typec_pdphy->reset_work);
+diff --git a/net/qrtr/ns.c b/net/qrtr/ns.c
+index bcb090ee7..9714603f3 100644
+--- a/net/qrtr/ns.c
++++ b/net/qrtr/ns.c
+@@ -6,6 +6,7 @@
+  */
+ 
+ #include <linux/module.h>
++#include <linux/delay.h>
+ #include <linux/qrtr.h>
+ #include <linux/workqueue.h>
+ #include <net/sock.h>
+@@ -212,6 +213,26 @@ static void lookup_notify(struct sockaddr_qrtr *to, struct qrtr_server *srv,
+ 		pr_err("failed to send lookup notification\n");
+ }
+ 
++/*
++ * Send a NEW_SERVER announcement, retrying briefly while the peer node has
++ * not finished its HELLO handshake yet. qrtr_node_enqueue() returns -EAGAIN
++ * for non-HELLO packets until hello_sent is set; dropping the announcement
++ * here makes the remote side miss local services (e.g. PDR/PD mapper) and
++ * produces spurious "failed to announce new service" errors at boot.
++ */
++static int service_announce_new_retry(struct sockaddr_qrtr *dest,
++				      struct qrtr_server *srv)
++{
++	int ret, retries = 10;
++
++	for (;;) {
++		ret = service_announce_new(dest, srv);
++		if (ret != -EAGAIN || !retries--)
++			return ret;
++		msleep(20);
++	}
++}
++
+ /* Announce the list of servers registered on the local node */
+ static int announce_servers(struct sockaddr_qrtr *sq)
+ {
+@@ -226,9 +247,9 @@ static int announce_servers(struct sockaddr_qrtr *sq)
+ 
+ 	/* Announce the list of servers registered in this node */
+ 	xa_for_each(&node->servers, index, srv) {
+-		ret = service_announce_new(sq, srv);
++		ret = service_announce_new_retry(sq, srv);
+ 		if (ret < 0) {
+-			if (ret == -ENODEV)
++			if (ret == -ENODEV || ret == -EAGAIN)
+ 				continue;
+ 
+ 			pr_err("failed to announce new service\n");
+@@ -487,9 +508,12 @@ static int ctrl_cmd_new_server(struct sockaddr_qrtr *from,
+ 		return -EINVAL;
+ 
+ 	if (srv->node == qrtr_ns.local_node) {
+-		ret = service_announce_new(&qrtr_ns.bcast_sq, srv);
++		ret = service_announce_new_retry(&qrtr_ns.bcast_sq, srv);
+ 		if (ret < 0) {
+-			pr_err("failed to announce new service\n");
++			if (ret == -EAGAIN)
++				ret = 0;
++			else
++				pr_err("failed to announce new service\n");
+ 			return ret;
+ 		}
+ 	}
+diff --git a/sound/soc/codecs/wcd934x.c b/sound/soc/codecs/wcd934x.c
+index caca5cc25..6dee77839 100644
+--- a/sound/soc/codecs/wcd934x.c
++++ b/sound/soc/codecs/wcd934x.c
+@@ -205,6 +205,10 @@
+ 	{"RX INT" #id " MIX2", NULL, "RX INT" #id " SEC MIX"}, \
+ 	{"RX INT" #id " MIX2", NULL, "RX INT" #id " MIX2 INP"}
+ 
++#define WCD934X_INTERPOLATOR_MIX2_INP(id)		\
++	{"RX INT" #id " MIX2 INP", "SRC0", "SRC0"},	\
++	{"RX INT" #id " MIX2 INP", "SRC1", "SRC1"}
++
+ #define WCD934X_SLIM_RX_AIF_PATH(id)	\
+ 	{"SLIM RX"#id" MUX", "AIF1_PB", "AIF1 PB"},	\
+ 	{"SLIM RX"#id" MUX", "AIF2_PB", "AIF2 PB"},	\
+@@ -1864,6 +1868,9 @@ static int wcd934x_hw_free(struct snd_pcm_substream *substream,
+ 	return 0;
+ }
+ 
++static void wcd934x_codec_disable_int_port(struct wcd_slim_codec_dai_data *dai,
++					   struct snd_soc_component *component);
++
+ static int wcd934x_trigger(struct snd_pcm_substream *substream, int cmd,
+ 			   struct snd_soc_dai *dai)
+ {
+@@ -1886,6 +1893,7 @@ static int wcd934x_trigger(struct snd_pcm_substream *substream, int cmd,
+ 	case SNDRV_PCM_TRIGGER_STOP:
+ 	case SNDRV_PCM_TRIGGER_SUSPEND:
+ 	case SNDRV_PCM_TRIGGER_PAUSE_PUSH:
++		wcd934x_codec_disable_int_port(dai_data, dai->component);
+ 		slim_stream_disable(dai_data->sruntime);
+ 		slim_stream_unprepare(dai_data->sruntime);
+ 		break;
+@@ -2242,6 +2250,7 @@ static irqreturn_t wcd934x_slim_irq_handler(int irq, void *data)
+ 			port_id = j - 16;
+ 		}
+ 
++		int_val = 0;
+ 		regmap_read(wcd->if_regmap,
+ 			    WCD934X_SLIM_PGD_PORT_INT_RX_SOURCE0 + j, &val);
+ 		if (val) {
+@@ -2254,37 +2263,29 @@ static irqreturn_t wcd934x_slim_irq_handler(int irq, void *data)
+ 			regmap_read(wcd->if_regmap, reg, &int_val);
+ 		}
+ 
+-		if (val & WCD934X_SLIM_IRQ_OVERFLOW)
+-			dev_err_ratelimited(wcd->dev,
+-					    "overflow error on %s port %d, value %x\n",
+-					    (tx ? "TX" : "RX"), port_id, val);
+-
+-		if (val & WCD934X_SLIM_IRQ_UNDERFLOW)
+-			dev_err_ratelimited(wcd->dev,
+-					    "underflow error on %s port %d, value %x\n",
+-					    (tx ? "TX" : "RX"), port_id, val);
+-
+-		if ((val & WCD934X_SLIM_IRQ_OVERFLOW) ||
+-		    (val & WCD934X_SLIM_IRQ_UNDERFLOW)) {
+-			if (!tx)
+-				reg = WCD934X_SLIM_PGD_PORT_INT_EN0 +
+-					(port_id / 8);
+-			else
+-				reg = WCD934X_SLIM_PGD_PORT_INT_TX_EN0 +
+-					(port_id / 8);
+-			regmap_read(
+-				wcd->if_regmap, reg, &int_val);
+-			if (int_val & (1 << (port_id % 8))) {
+-				int_val = int_val ^ (1 << (port_id % 8));
+-				regmap_write(wcd->if_regmap,
+-					     reg, int_val);
++		/* Only report faults for ports whose interrupt is enabled. */
++		if (int_val & BIT(port_id % 8)) {
++			if (val & WCD934X_SLIM_IRQ_OVERFLOW)
++				dev_err_ratelimited(wcd->dev,
++						    "overflow error on %s port %d, value %x\n",
++						    (tx ? "TX" : "RX"), port_id, val);
++
++			if (val & WCD934X_SLIM_IRQ_UNDERFLOW)
++				dev_err_ratelimited(wcd->dev,
++						    "underflow error on %s port %d, value %x\n",
++						    (tx ? "TX" : "RX"), port_id, val);
++
++			if ((val & WCD934X_SLIM_IRQ_OVERFLOW) ||
++			    (val & WCD934X_SLIM_IRQ_UNDERFLOW)) {
++				int_val &= ~BIT(port_id % 8);
++				regmap_write(wcd->if_regmap, reg, int_val);
+ 			}
+-		}
+ 
+-		if (val & WCD934X_SLIM_IRQ_PORT_CLOSED)
+-			dev_err_ratelimited(wcd->dev,
+-					    "Port Closed %s port %d, value %x\n",
+-					    (tx ? "TX" : "RX"), port_id, val);
++			if (val & WCD934X_SLIM_IRQ_PORT_CLOSED)
++				dev_dbg_ratelimited(wcd->dev,
++						    "Port Closed %s port %d, value %x\n",
++						    (tx ? "TX" : "RX"), port_id, val);
++		}
+ 
+ 		regmap_write(wcd->if_regmap,
+ 			     WCD934X_SLIM_PGD_PORT_INT_CLR_RX_0 + (j / 8),
+@@ -4096,6 +4097,31 @@ static void wcd934x_codec_enable_int_port(struct wcd_slim_codec_dai_data *dai,
+ 	}
+ }
+ 
++static void wcd934x_codec_disable_int_port(struct wcd_slim_codec_dai_data *dai,
++					   struct snd_soc_component *component)
++{
++	int port_num = 0;
++	unsigned short reg = 0;
++	unsigned int val = 0;
++	struct wcd934x_codec *wcd = dev_get_drvdata(component->dev);
++	struct wcd934x_slim_ch *ch;
++
++	list_for_each_entry(ch, &dai->slim_ch_list, list) {
++		if (ch->port >= WCD934X_RX_START) {
++			port_num = ch->port - WCD934X_RX_START;
++			reg = WCD934X_SLIM_PGD_PORT_INT_EN0 + (port_num / 8);
++		} else {
++			port_num = ch->port;
++			reg = WCD934X_SLIM_PGD_PORT_INT_TX_EN0 + (port_num / 8);
++		}
++
++		regmap_read(wcd->if_regmap, reg, &val);
++		if (val & BIT(port_num % 8))
++			regmap_write(wcd->if_regmap, reg,
++				     val & ~BIT(port_num % 8));
++	}
++}
++
+ static int wcd934x_codec_enable_slim(struct snd_soc_dapm_widget *w,
+ 				     struct snd_kcontrol *kc, int event)
+ {
+@@ -4107,6 +4133,9 @@ static int wcd934x_codec_enable_slim(struct snd_soc_dapm_widget *w,
+ 	case SND_SOC_DAPM_POST_PMU:
+ 		wcd934x_codec_enable_int_port(dai, comp);
+ 		break;
++	case SND_SOC_DAPM_POST_PMD:
++		wcd934x_codec_disable_int_port(dai, comp);
++		break;
+ 	}
+ 
+ 	return 0;
+@@ -5632,6 +5661,7 @@ static const struct snd_soc_dapm_route wcd934x_audio_map[] = {
+ 	/* RX0 Ear out */
+ 	WCD934X_INTERPOLATOR_PATH(0),
+ 	WCD934X_INTERPOLATOR_MIX2(0),
++	WCD934X_INTERPOLATOR_MIX2_INP(0),
+ 	{"RX INT0 DEM MUX", "CLSH_DSM_OUT", "RX INT0 MIX2"},
+ 	{"RX INT0 DAC", NULL, "RX INT0 DEM MUX"},
+ 	{"RX INT0 DAC", NULL, "RX_BIAS"},
+@@ -5641,6 +5671,7 @@ static const struct snd_soc_dapm_route wcd934x_audio_map[] = {
+ 	/* RX1 Headphone left */
+ 	WCD934X_INTERPOLATOR_PATH(1),
+ 	WCD934X_INTERPOLATOR_MIX2(1),
++	WCD934X_INTERPOLATOR_MIX2_INP(1),
+ 	{"RX INT1 MIX3", NULL, "RX INT1 MIX2"},
+ 	{"RX INT1 DEM MUX", "CLSH_DSM_OUT", "RX INT1 MIX3"},
+ 	{"RX INT1 DAC", NULL, "RX INT1 DEM MUX"},
+@@ -5651,6 +5682,7 @@ static const struct snd_soc_dapm_route wcd934x_audio_map[] = {
+ 	/* RX2 Headphone right */
+ 	WCD934X_INTERPOLATOR_PATH(2),
+ 	WCD934X_INTERPOLATOR_MIX2(2),
++	WCD934X_INTERPOLATOR_MIX2_INP(2),
+ 	{"RX INT2 MIX3", NULL, "RX INT2 MIX2"},
+ 	{"RX INT2 DEM MUX", "CLSH_DSM_OUT", "RX INT2 MIX3"},
+ 	{"RX INT2 DAC", NULL, "RX INT2 DEM MUX"},
+@@ -5661,6 +5693,7 @@ static const struct snd_soc_dapm_route wcd934x_audio_map[] = {
+ 	/* RX3 HIFi LineOut1 */
+ 	WCD934X_INTERPOLATOR_PATH(3),
+ 	WCD934X_INTERPOLATOR_MIX2(3),
++	WCD934X_INTERPOLATOR_MIX2_INP(3),
+ 	{"RX INT3 MIX3", NULL, "RX INT3 MIX2"},
+ 	{"RX INT3 DAC", NULL, "RX INT3 MIX3"},
+ 	{"RX INT3 DAC", NULL, "RX_BIAS"},
+@@ -5670,6 +5703,7 @@ static const struct snd_soc_dapm_route wcd934x_audio_map[] = {
+ 	/* RX4 HIFi LineOut2 */
+ 	WCD934X_INTERPOLATOR_PATH(4),
+ 	WCD934X_INTERPOLATOR_MIX2(4),
++	WCD934X_INTERPOLATOR_MIX2_INP(4),
+ 	{"RX INT4 MIX3", NULL, "RX INT4 MIX2"},
+ 	{"RX INT4 DAC", NULL, "RX INT4 MIX3"},
+ 	{"RX INT4 DAC", NULL, "RX_BIAS"},
+@@ -5679,6 +5713,7 @@ static const struct snd_soc_dapm_route wcd934x_audio_map[] = {
+ 	/* RX7 Speaker Left Out PA */
+ 	WCD934X_INTERPOLATOR_PATH(7),
+ 	WCD934X_INTERPOLATOR_MIX2(7),
++	WCD934X_INTERPOLATOR_MIX2_INP(7),
+ 	{"RX INT7 CHAIN", NULL, "RX INT7 MIX2"},
+ 	{"RX INT7 CHAIN", NULL, "RX_BIAS"},
+ 	{"RX INT7 CHAIN", NULL, "SBOOST0"},
+@@ -5707,6 +5742,10 @@ static const struct snd_soc_dapm_route wcd934x_audio_map[] = {
+ 	WCD934X_SLIM_TX_AIF_PATH(6),
+ 	WCD934X_SLIM_TX_AIF_PATH(7),
+ 	WCD934X_SLIM_TX_AIF_PATH(8),
++	WCD934X_SLIM_TX_AIF_PATH(9),
++	WCD934X_SLIM_TX_AIF_PATH(10),
++	WCD934X_SLIM_TX_AIF_PATH(11),
++	WCD934X_SLIM_TX_AIF_PATH(13),
+ 
+ 	WCD934X_ADC_MUX(0),
+ 	WCD934X_ADC_MUX(1),
+@@ -5727,6 +5766,20 @@ static const struct snd_soc_dapm_route wcd934x_audio_map[] = {
+ 	{"CDC_IF TX6 MUX", "DEC6", "ADC MUX6"},
+ 	{"CDC_IF TX7 MUX", "DEC7", "ADC MUX7"},
+ 	{"CDC_IF TX8 MUX", "DEC8", "ADC MUX8"},
++	{"CDC_IF TX9 MUX", "DEC7", "ADC MUX7"},
++	{"CDC_IF TX9 MUX", "DEC7_192", "ADC MUX7"},
++	{"CDC_IF TX10 MUX", "DEC6", "ADC MUX6"},
++	{"CDC_IF TX10 MUX", "DEC6_192", "ADC MUX6"},
++	{"CDC_IF TX11 INP1 MUX", "DEC0", "ADC MUX0"},
++	{"CDC_IF TX11 INP1 MUX", "DEC1", "ADC MUX1"},
++	{"CDC_IF TX11 INP1 MUX", "DEC2", "ADC MUX2"},
++	{"CDC_IF TX11 INP1 MUX", "DEC3", "ADC MUX3"},
++	{"CDC_IF TX11 INP1 MUX", "DEC4", "ADC MUX4"},
++	{"CDC_IF TX11 INP1 MUX", "DEC5", "ADC MUX5"},
++	{"CDC_IF TX11 MUX", "DEC_0_5", "CDC_IF TX11 INP1 MUX"},
++	{"CDC_IF TX13 INP1 MUX", "DEC5", "ADC MUX5"},
++	{"CDC_IF TX13 INP1 MUX", "DEC5_192", "ADC MUX5"},
++	{"CDC_IF TX13 MUX", "CDC_DEC_5", "CDC_IF TX13 INP1 MUX"},
+ 
+ 	{"AMIC4_5 SEL", "AMIC4", "AMIC4"},
+ 	{"AMIC4_5 SEL", "AMIC5", "AMIC5"},

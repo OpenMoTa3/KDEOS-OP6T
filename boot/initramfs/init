@@ -1,0 +1,109 @@
+#!/bin/busybox sh
+# Minimal initramfs for OnePlus 6T (fajita), mainline Linux.
+# 源码维护在仓库 boot/initramfs/，由 boot/build-initramfs.sh 打包成 ramdisk.cpio.gz。
+# Finds the ext4 root filesystem labelled "userdata", starts a
+# USB CDC-ACM serial console gadget, then switch_root()s into Debian 13.
+
+BB=/bin/busybox
+export PATH=/bin
+
+msg() {
+	$BB echo "op6t-init: $*"
+	$BB echo "op6t-init: $*" > /dev/kmsg 2>/dev/null
+}
+
+$BB mkdir -p /dev /proc /sys /run /tmp /newroot /sys/kernel/config
+$BB mount -t devtmpfs devtmpfs /dev 2>/dev/null
+$BB mount -t proc proc /proc 2>/dev/null
+$BB mount -t sysfs sysfs /sys 2>/dev/null
+$BB mount -t configfs none /sys/kernel/config 2>/dev/null
+
+setup_acm_gadget() {
+	[ -d /sys/kernel/config/usb_gadget ] || return 0
+	G=/sys/kernel/config/usb_gadget/g1
+	if [ ! -d "$G" ]; then
+		$BB mkdir -p "$G" || return 0
+		$BB echo 0x1d6b > "$G/idVendor"
+		$BB echo 0x0104 > "$G/idProduct"
+		$BB echo 0x0100 > "$G/bcdDevice"
+		$BB echo 0x0100 > "$G/bcdUSB"
+		$BB mkdir -p "$G/strings/0x409"
+		$BB echo "OP6T-USERDATA" > "$G/strings/0x409/serialnumber"
+		$BB echo "OnePlus" > "$G/strings/0x409/manufacturer"
+		$BB echo "OnePlus 6T Debian Console" > "$G/strings/0x409/product"
+		$BB mkdir -p "$G/configs/c.1/strings/0x409"
+		$BB echo "CDC ACM Serial" > "$G/configs/c.1/strings/0x409/configuration"
+		$BB mkdir -p "$G/functions/acm.usb0"
+		$BB ln -s "$G/functions/acm.usb0" "$G/configs/c.1/acm.usb0" 2>/dev/null
+	fi
+	UDC=
+	j=0
+	while [ "$j" -lt 15 ]; do
+		for u in /sys/class/udc/*; do
+			[ -e "$u" ] || continue
+			UDC=${u##*/}
+			break
+		done
+		[ -n "$UDC" ] && break
+		$BB sleep 1
+		j=$((j + 1))
+	done
+	if [ -n "$UDC" ]; then
+		$BB echo "$UDC" > "$G/UDC" 2>/dev/null && msg "USB ACM gadget bound to $UDC"
+	else
+		msg "no UDC found; USB ACM console unavailable"
+	fi
+}
+
+rescue() {
+	msg "RESCUE: $*"
+	$BB echo "op6t-init rescue: $*" > /dev/tty0 2>/dev/null
+	j=0
+	while [ "$j" -lt 5 ]; do
+		[ -c /dev/ttyGS0 ] && break
+		$BB sleep 1
+		j=$((j + 1))
+	done
+	if [ -c /dev/ttyGS0 ]; then
+		$BB sh -c 'exec /bin/busybox sh </dev/ttyGS0 >/dev/ttyGS0 2>&1'
+	fi
+	exec $BB sh
+}
+
+setup_acm_gadget
+
+# Find the ext4 partition whose superblock volume name is "userdata".
+# ext4 superblock sits at offset 1024; s_volume_name is 16 bytes at +120.
+root=
+i=0
+while [ "$i" -lt 30 ]; do
+	for d in /dev/sd* /dev/mmcblk*; do
+		[ -b "$d" ] || continue
+		if $BB dd if="$d" bs=1 skip=1144 count=16 2>/dev/null | \
+		   $BB grep -q 'userdata'; then
+			root=$d
+			break
+		fi
+	done
+	[ -n "$root" ] && break
+	$BB sleep 1
+	i=$((i + 1))
+done
+
+[ -n "$root" ] || rescue "no block device labelled userdata found"
+msg "root filesystem candidate: $root"
+
+$BB mount -t ext4 -o rw,noatime "$root" /newroot || rescue "failed to mount $root"
+
+$BB echo "Debian 13 arm64 on OnePlus 6T (mainline $($BB uname -r))" > /dev/tty0 2>/dev/null
+$BB echo "root=$root (label userdata)" > /dev/tty0 2>/dev/null
+$BB echo "Serial console: /dev/ttyGS0 over USB (host /dev/ttyACM0, 115200 8N1)" > /dev/tty0 2>/dev/null
+
+if ! $BB test -x /newroot/sbin/init; then
+	msg "ERROR: /newroot/sbin/init not accessible (rootfs lookup failed, possible corruption)"
+	$BB echo "rootfs: /sbin/init lookup failed - re-flash userdata image" > /dev/tty0 2>/dev/null
+	rescue "cannot access /sbin/init on root filesystem"
+fi
+
+msg "switching root to /newroot"
+exec $BB switch_root /newroot /sbin/init

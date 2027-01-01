@@ -21,11 +21,11 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-24.04-arm   # ARM64 原生运行器，与目标架构一致，无需 qemu 模拟
-    timeout-minutes: 120
+    timeout-minutes: 360        # 内核从源码完整构建需要较长时间
     env:
+      KERNEL_VERSION: "7.3.7"
       CACHE_DIR: ${{ github.workspace }}/apt-cache
-      BOOT_KIT_URL: https://github.com/${{ github.repository }}/releases/download/assets/boot-op6t-kit.tar.gz
-      KERNEL_DEB_URL: https://github.com/${{ github.repository }}/releases/download/assets/linux-image-7.3.7-sdm845_arm64.deb
+      # 固件 blob 是专有二进制，无法从源码构建（必要组件），从 Release 获取
       FIRMWARE_DEB_URL: https://github.com/${{ github.repository }}/releases/download/assets/firmware-oneplus-sdm845_all.deb
 
     steps:
@@ -45,42 +45,57 @@ jobs:
           restore-keys: |
             apt-debs-
 
-      # ── 缓存：boot 素材包（固定 key，内核更新时手动清）──────────
-      - name: Restore boot kit cache
-        id: bootkit
+      # ── 缓存：主线内核源码 tarball（随版本号固定）────────────────
+      - name: Restore kernel source cache
         uses: actions/cache@v4
         with:
-          path: boot-kit
-          key: boot-kit-v1
+          path: kernel-src-cache
+          key: kernel-src-${{ env.KERNEL_VERSION }}
 
       - name: Install build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y debootstrap proot e2fsprogs openssl cpio unzip curl python3
+          sudo apt-get install -y debootstrap e2fsprogs openssl cpio unzip curl \
+            python3 bc bison flex libssl-dev libelf-dev kmod file xz-utils patch
 
-      - name: Fetch boot kit (if not cached)
-        if: steps.bootkit.outputs.cache-hit != 'true'
+      # ── 内核：kernel.org 源码 + patches/ + 固定 config → deb ────
+      - name: Build kernel from source
         run: |
-          mkdir -p boot-kit
-          curl -fL --retry 3 -o boot-kit.tar.gz "$BOOT_KIT_URL"
-          tar -xzf boot-kit.tar.gz -C boot-kit --strip-components=1
-          rm boot-kit.tar.gz
+          mkdir -p kernel-src-cache kernel-src
+          if [ -f kernel-src-cache/linux-${KERNEL_VERSION}.tar.xz ]; then
+            cp kernel-src-cache/linux-${KERNEL_VERSION}.tar.xz kernel-src/
+          fi
+          DEB_REVISION="${GITHUB_RUN_NUMBER}" bash kernel/build-kernel.sh kernel-out
+          # 把 tarball 写回缓存目录
+          cp -n kernel-src/linux-${KERNEL_VERSION}.tar.xz kernel-src-cache/ || true
 
-      - name: Fetch kernel/firmware debs (if not cached)
+      - name: Fetch firmware deb (if not cached)
         run: |
           mkdir -p apt-cache/debs
           cd apt-cache/debs
-          curl -fL --retry 3 -O "$KERNEL_DEB_URL"
-          curl -fL --retry 3 -O "$FIRMWARE_DEB_URL"
+          [ -f firmware-oneplus-sdm845_all.deb ] || \
+            curl -fL --retry 3 -O "$FIRMWARE_DEB_URL"
 
-      # ── 构建 ────────────────────────────────────────────────
+      # ── boot：仓库源码 initramfs + 新内核 → boot.img ────────────
+      - name: Build initramfs from source
+        run: |
+          bash boot/build-initramfs.sh \
+            "$(ls apt-cache/debs/firmware-*.deb | head -1)" \
+            ramdisk.cpio.gz
+
+      - name: Assemble boot image
+        run: |
+          bash boot/build-boot.sh kernel-out/kernel.gz-dtb ramdisk.cpio.gz \
+            boot-op6t-debian13-userdata.img
+
+      # ── rootfs：debootstrap 从零生成 + Plasma Mobile ────────────
       - name: Bootstrap Debian 13 arm64 rootfs
         run: bash scripts/01-bootstrap-rootfs.sh mobile-rootfs
 
       - name: Install Plasma Mobile
         run: |
           bash scripts/02-install-plasma.sh mobile-rootfs \
-            "$(ls apt-cache/debs/linux-image-*.deb | head -1)" \
+            "$(ls kernel-out/linux-image-*.deb | head -1)" \
             "$(ls apt-cache/debs/firmware-*.deb | head -1)"
 
       - name: Configure
@@ -89,14 +104,11 @@ jobs:
       - name: Pack userdata image
         run: bash scripts/04-pack-userdata.sh mobile-rootfs userdata-plasma-mobile.img
 
-      - name: Repack boot image
-        run: bash scripts/mkbootimg.sh boot-kit
-
       # ── 产物 ────────────────────────────────────────────────
       - name: Generate SHA256SUMS
         run: |
-          cp boot-kit/boot-op6t-debian13-userdata.img .
-          sha256sum boot-op6t-debian13-userdata.img userdata-plasma-mobile.img > SHA256SUMS
+          sha256sum boot-op6t-debian13-userdata.img userdata-plasma-mobile.img \
+            kernel-out/linux-image-*.deb > SHA256SUMS
           cat SHA256SUMS
 
       - name: Upload artifacts
@@ -107,6 +119,7 @@ jobs:
             boot-op6t-debian13-userdata.img
             userdata-plasma-mobile.img
             SHA256SUMS
+            kernel-out/linux-image-*.deb
           retention-days: 14
 
       - name: Publish nightly release
@@ -116,10 +129,11 @@ jobs:
           tag_name: nightly-${{ steps.date.outputs.week }}
           name: "Nightly ${{ steps.date.outputs.week }}"
           body: |
-            自动每夜构建。boot + userdata 刷机见 [README](https://github.com/${{ github.repository }}#刷机)。
+            自动每夜构建（内核/initramfs 均从源码构建）。boot + userdata 刷机见 [README](https://github.com/${{ github.repository }}#刷机)。
             **⚠️ 刷 userdata 会清空手机数据。**
           files: |
             boot-op6t-debian13-userdata.img
             userdata-plasma-mobile.img
             SHA256SUMS
+            kernel-out/linux-image-*.deb
           make_latest: false

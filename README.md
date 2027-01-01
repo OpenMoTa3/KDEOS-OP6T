@@ -4,7 +4,7 @@
 
 不依赖任何第三方发行版镜像（无 wlai / DenialOS / FEX / Droidloom），全部组件来自：
 
-- **内核**：主线 `7.3.7-sdm845`（KDE Mobile 所需硬件逐项核对，见 [docs/drivers.md](docs/drivers.md)）
+- **内核**：主线 v7.3.7 + 本仓库 `kernel/patches/` 补丁，CI 从源码构建（KDE Mobile 所需硬件逐项核对，见 [docs/drivers.md](docs/drivers.md)）
 - **用户态**：Debian 13 官方源 `debootstrap` + `plasma-mobile` 全家桶
 - **boot**：标准 Android boot image（header v1），gzip Image + 追加 fajita DTB + 极简 initramfs
 
@@ -46,18 +46,27 @@ fastboot reboot
 
 ## 本地构建
 
-宿主机需要：`debootstrap`、`proot`、`qemu-user-static`（aarch64）、`e2fsprogs`。
+宿主机需要：`debootstrap`、`qemu-user-static`（x86_64 上跑 aarch64）、`e2fsprogs`。
 
 ```sh
-scripts/01-bootstrap-rootfs.sh   # debootstrap Debian 13 arm64 (~2 分钟)
+# rootfs（debootstrap 从零生成）
+scripts/01-bootstrap-rootfs.sh   # debootstrap Debian 13 arm64
 scripts/02-install-plasma.sh     # 安装 Plasma Mobile 全家桶（最耗时）
 scripts/03-configure.sh          # 账号/中文/自启/扩容服务/输入法
 scripts/04-pack-userdata.sh      # mkfs.ext4 -d 打包 raw ext4 userdata
-scripts/mkbootimg.sh             # 从 boot kit 重建 boot 镜像
+
+# boot（全部从源码）
+kernel/build-kernel.sh out       # kernel.org 主线 + patches/ + 固定 config → deb + kernel.gz-dtb
+boot/build-initramfs.sh <固件deb> ramdisk.cpio.gz   # 仓库源码 initramfs + busybox 静态
+boot/build-boot.sh out/kernel.gz-dtb ramdisk.cpio.gz boot.img
 ```
 
-boot 镜像不需要重做即可复用（内核更新才需要），素材与逐字节重建验证见
-[docs/BOOT-COMPOSITION.md](docs/BOOT-COMPOSITION.md)（配套 `boot-op6t-kit-*.tar.gz` 发布在 Releases）。
+内核从源码构建的完整说明（补丁清单、升级内核版本的方法）见
+[kernel/README.md](kernel/README.md)；boot 镜像逐字节组成见
+[docs/BOOT-COMPOSITION.md](docs/BOOT-COMPOSITION.md)。
+
+CI（GitHub Actions，`ubuntu-24.04-arm` 原生 ARM 运行器）每夜自动执行以上全流程：
+内核、initramfs、rootfs 均从源码/零起点构建，唯一例外是固件 blob（专有二进制，无法编译）。
 
 ## 默认账号
 
