@@ -5,7 +5,13 @@ set -euo pipefail
 R="${1:-mobile-rootfs}"
 DESKTOP_USER="${DESKTOP_USER:-user}"
 DESKTOP_PASS="${DESKTOP_PASS:-6}"   # 桌面密码，默认 6
-pr() { proot -0 -q qemu-aarch64-static -r "$R" "$@"; }
+pr() {
+  if [ "$(uname -m)" != "aarch64" ]; then
+    proot -0 -q qemu-aarch64-static -r "$R" "$@"
+  else
+    proot -0 -r "$R" "$@"
+  fi
+}
 
 echo "=== 1. 桌面用户 (uid 1000) ==="
 if ! grep -q "^$DESKTOP_USER:" "$R/etc/passwd"; then
@@ -114,6 +120,6 @@ pr /usr/bin/flatpak remote-add --if-not-exists --system flathub https://dl.flath
 
 echo "=== 7. 收尾 ==="
 printf '127.0.1.1\top6t-mobile\n' >> "$R/etc/hosts"
-rm -f "$R/usr/bin/qemu-aarch64-static" "$R/debootstrap" -r 2>/dev/null || rm -rf "$R/debootstrap"
+rm -rf "$R/usr/bin/qemu-aarch64-static" "$R/debootstrap"
 
 echo "DONE"

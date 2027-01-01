@@ -5,7 +5,20 @@ set -euo pipefail
 R="${1:-mobile-rootfs}"
 KERNEL_DEB="${2:-/workspace/op6t-share/linux-image-7.3.7-sdm845_7.3.7-sdm845-10_arm64.deb}"
 FIRMWARE_DEB="${3:-/workspace/op6t-share/firmware-oneplus-sdm845_20261230-4_all.deb}"
-pr() { proot -0 -q qemu-aarch64-static -r "$R" "$@"; }
+pr() {
+  if [ "$(uname -m)" != "aarch64" ]; then
+    proot -0 -q qemu-aarch64-static -r "$R" "$@"
+  else
+    proot -0 -r "$R" "$@"   # ARM 原生（GitHub ubuntu-24.04-arm），无需 qemu
+  fi
+}
+
+# 预置 apt deb 缓存（CI 缓存加速：CACHE_DIR 指向宿主缓存目录）
+if [ -n "${CACHE_DIR:-}" ] && [ -d "$CACHE_DIR/debs" ]; then
+  mkdir -p "$R/var/cache/apt/archives"
+  cp -an "$CACHE_DIR/debs/." "$R/var/cache/apt/archives/" 2>/dev/null || true
+  echo "预置缓存: $(ls "$CACHE_DIR/debs" | wc -l) 个文件"
+fi
 
 # 基础配置（首次进入前）
 cat > "$R/etc/fstab" <<'EOF'
@@ -40,5 +53,12 @@ mesa-vulkan-drivers libgl1-mesa-dri plasma-discover
 rmtfs qrtr-tools hexagonrpcd tqftpserv
 fonts-noto-cjk"
 DEBIAN_FRONTEND=noninteractive pr /usr/bin/apt-get install -y --no-install-recommends $PKGS
+
+# 构建后把 archives 回写缓存目录（供 CI actions/cache 保存，下次直接命中）
+if [ -n "${CACHE_DIR:-}" ]; then
+  mkdir -p "$CACHE_DIR/debs"
+  cp -an "$R/var/cache/apt/archives/." "$CACHE_DIR/debs/" 2>/dev/null || true
+  echo "回写缓存: $(ls "$CACHE_DIR/debs"/*.deb 2>/dev/null | wc -l) 个 deb"
+fi
 
 echo "完成：$(grep -c 'install ok installed' "$R/var/lib/dpkg/status") 个包已安装"
