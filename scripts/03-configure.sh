@@ -77,6 +77,11 @@ DROP
 ln -sfn /usr/lib/systemd/system/ssh.service \
         /etc/systemd/system/multi-user.target.wants/ssh.service
 ln -sfn /usr/lib/systemd/system/graphical.target /etc/systemd/system/default.target
+# 虚拟键盘：KWin Wayland 必须显式指定 InputMethod，否则 maliit 永不启动
+cat > /etc/xdg/kwinrc <<'KWINRC'
+[Wayland]
+InputMethod=/usr/share/applications/com.github.maliit.keyboard.desktop
+KWINRC
 EOF
 
 echo "=== 4. 首次开机自动扩容 ==="
