@@ -83,6 +83,16 @@ cat > /etc/modules-load.d/qcom-modem.conf <<'MOD'
 qrtr
 qcom_pd_mapper
 MOD
+# 手电筒: DT 节点 compatible 首位是 qcom,pmi8998-flash-led, 而驱动
+# leds_qcom_flash 的 udev 别名只挂在第二位的 qcom,spmi-flash-led 上;
+# udev 的 MODALIAS 只携带第一个 compatible → 模块永远不自动加载
+# → /sys/class/leds/white:flash 不存在 → 快捷设置手电筒磁贴永久灰。
+# 必须显式加载。写 brightness 权限由 plasma-mobile-tweaks 的 udev 规则
+# (60-plasma-mobile-tweaks.rules, *:flash/*:torch chmod 666) 兜底。
+cat > /etc/modules-load.d/qcom-flash-led.conf <<'MOD'
+led_class_flash
+leds_qcom_flash
+MOD
 ln -sfn /usr/lib/systemd/system/graphical.target /etc/systemd/system/default.target
 # 虚拟键盘：KWin Wayland 必须显式指定 InputMethod，否则 maliit 永不启动
 cat > /etc/xdg/kwinrc <<'KWINRC'
