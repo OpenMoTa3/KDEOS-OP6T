@@ -34,25 +34,28 @@ mount_guest
 
 # 预置 apt deb 缓存（CI 缓存加速：CACHE_DIR 指向宿主缓存目录）
 if [ -n "${CACHE_DIR:-}" ] && [ -d "$CACHE_DIR/debs" ]; then
-  mkdir -p "$R/var/cache/apt/archives"
-  cp -an "$CACHE_DIR/debs/." "$R/var/cache/apt/archives/" 2>/dev/null || true
+  $SUDO mkdir -p "$R/var/cache/apt/archives"
+  $SUDO cp -an "$CACHE_DIR/debs/." "$R/var/cache/apt/archives/" 2>/dev/null || true
   echo "预置缓存: $(ls "$CACHE_DIR/debs" | wc -l) 个文件"
 fi
 
-# 基础配置（首次进入前）
-cat > "$R/etc/fstab" <<'EOF'
+# 基础配置（首次进入前）—— rootfs 属主为 root，宿主侧一律 $SUDO 写入
+cat > /tmp/02-fstab <<'EOF'
 LABEL=userdata  /  ext4  defaults,noatime  0  1
 EOF
-printf '127.0.0.1\tlocalhost\n::1\t\tlocalhost ip6-localhost ip6-loopback\n' > "$R/etc/hosts"
-echo "op6t-mobile" > "$R/etc/hostname"
-printf 'nameserver 223.5.5.5\nnameserver 119.29.29.29\nnameserver 114.114.114.114\nnameserver 8.8.8.8\n' > "$R/etc/resolv.conf"
-cat > "$R/etc/apt/sources.list" <<'EOF'
+$SUDO install -m 644 -o 0 -g 0 /tmp/02-fstab "$R/etc/fstab"
+printf '127.0.0.1\tlocalhost\n::1\t\tlocalhost ip6-localhost ip6-loopback\n' | $SUDO tee "$R/etc/hosts" >/dev/null
+echo "op6t-mobile" | $SUDO tee "$R/etc/hostname" >/dev/null
+printf 'nameserver 223.5.5.5\nnameserver 119.29.29.29\nnameserver 114.114.114.114\nnameserver 8.8.8.8\n' | $SUDO tee "$R/etc/resolv.conf" >/dev/null
+cat > /tmp/02-sources <<'EOF'
 # 成品系统内的源：面向国内用户（中科大 → 腾讯 → 清华），与 CI 构建时的
 # runner 测速选源（官方优先）是两回事
 deb [arch=arm64] https://mirrors.ustc.edu.cn/debian trixie main contrib non-free non-free-firmware
 deb [arch=arm64] https://mirrors.cloud.tencent.com/debian trixie main contrib non-free non-free-firmware
 deb [arch=arm64] https://mirrors.tuna.tsinghua.edu.cn/debian trixie main contrib non-free non-free-firmware
 EOF
+$SUDO install -m 644 -o 0 -g 0 /tmp/02-sources "$R/etc/apt/sources.list"
+rm -f /tmp/02-fstab /tmp/02-sources
 
 echo "=== 内核与固件（deb 拷进 guest 再装，proot 内看不到宿主路径）==="
 cp "$KERNEL_DEB" "$FIRMWARE_DEB" "$R/tmp/"
@@ -101,8 +104,8 @@ run_in /usr/bin/flatpak remote-add --if-not-exists --system flathub \
 # 全局配置：只拉 zh_CN/en 的 Locale 扩展（默认全语言翻译 ~950M/套 runtime）。
 # 写进 /etc/flatpak/config 对装机后商店安装同样生效。
 # 注意：trixie 的 flatpak install 不支持 --languages 选项，只靠这个配置
-mkdir -p "$R/etc/flatpak"
-printf '[net]\nlanguages=zh_CN;en\n' > "$R/etc/flatpak/config"
+$SUDO mkdir -p "$R/etc/flatpak"
+printf '[net]\nlanguages=zh_CN;en\n' | $SUDO tee "$R/etc/flatpak/config" >/dev/null
 for app in org.kde.audiotube org.kde.plasmatube org.kde.elisa org.kde.gcompris \
            org.kde.index org.kde.kalm org.kde.francis \
            org.kde.itinerary; do
@@ -122,11 +125,12 @@ run_in /usr/bin/flatpak list --runtime --columns=application,branch
 echo "=== 传感器注册表（SLPI/Sensor Core 所需，从设备 vendor 分区提取）==="
 # hexagonrpcd 0.3.x 默认在 /usr/share/qcom/sensors/ 下找 config/ registry/ sns_reg.conf
 REG_SRC="$(cd "$(dirname "$0")/.." && pwd)/firmware/sensor-registry"
-mkdir -p "$R/usr/share/qcom/sensors"
-cp -a "$REG_SRC/." "$R/usr/share/qcom/sensors/"
+$SUDO mkdir -p "$R/usr/share/qcom/sensors"
+$SUDO cp -a "$REG_SRC/." "$R/usr/share/qcom/sensors/"
+$SUDO chown -R 0:0 "$R/usr/share/qcom"
 # 兼容按设备目录寻址的旧约定（hexagonrpcd 对 fajita DT 自动猜测失败时才走默认根）
-mkdir -p "$R/usr/share/qcom/sdm845/OnePlus/oneplus6"
-ln -sfn /usr/share/qcom/sensors "$R/usr/share/qcom/sdm845/OnePlus/oneplus6/sensors"
+$SUDO mkdir -p "$R/usr/share/qcom/sdm845/OnePlus/oneplus6"
+$SUDO ln -sfn /usr/share/qcom/sensors "$R/usr/share/qcom/sdm845/OnePlus/oneplus6/sensors"
 
 # 构建后把 archives 回写缓存目录（供 CI actions/cache 保存，下次直接命中）
 if [ -n "${CACHE_DIR:-}" ]; then

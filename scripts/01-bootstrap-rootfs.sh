@@ -52,15 +52,16 @@ $SUDO debootstrap --arch=arm64 --foreign --variant=minbase \
   --components="$COMPONENTS" \
   --include=systemd-sysv,dbus,apt,apt-utils,dpkg,locales,sudo,nano,curl,wget,ca-certificates,iproute2,netbase,kmod,udev,initramfs-tools-core,file,whiptail \
   trixie "$NEW" "$MIRROR"
-$SUDO chown -R "$(id -u):$(id -g)" "$NEW"
+# 注意：不做 chown -R！chown 会剥掉整棵树的 suid/sgid 位（su/mount 等
+# setuid 程序全废）。宿主侧写操作一律加 $SUDO 以 root 身份执行。
 
 # 第二阶段准备（跨架构时才需要 qemu；GitHub ubuntu-arm 原生运行器直接跳过）
-mkdir -p "$NEW/etc/apt/apt.conf.d" "$NEW/etc/dpkg/dpkg.cfg.d"
+$SUDO mkdir -p "$NEW/etc/apt/apt.conf.d" "$NEW/etc/dpkg/dpkg.cfg.d"
 if command -v qemu-aarch64-static >/dev/null 2>&1 && [ "$(uname -m)" != "aarch64" ]; then
-  cp "$(command -v qemu-aarch64-static)" "$NEW/usr/bin/"
+  $SUDO cp "$(command -v qemu-aarch64-static)" "$NEW/usr/bin/"
   QEMU="-q qemu-aarch64-static"
 fi
-cat > "$NEW/etc/apt/apt.conf.d/99-noninteractive" <<'EOF'
+cat > /tmp/99-noninteractive.conf <<'EOF'
 Acquire::Check-Date "false";
 Acquire::Check-Valid-Until "false";
 Acquire::Languages "none";
@@ -70,7 +71,9 @@ APT::Get::Assume-Yes "true";
 Dpkg::Use-Pty "false";
 Dpkg::Options { "--force-confdef"; "--force-confold"; };
 EOF
-echo 'path-exclude=/usr/share/man/*' > "$NEW/etc/dpkg/dpkg.cfg.d/99-noman"
+$SUDO cp /tmp/99-noninteractive.conf "$NEW/etc/apt/apt.conf.d/99-noninteractive"
+rm -f /tmp/99-noninteractive.conf
+echo 'path-exclude=/usr/share/man/*' | $SUDO tee "$NEW/etc/dpkg/dpkg.cfg.d/99-noman" >/dev/null
 if [ "$NATIVE" = 0 ]; then
   printf 'debconf debconf/frontend select Noninteractive\n' \
     | proot -0 -q qemu-aarch64-static -r "$NEW" /usr/bin/debconf-set-selections || true
@@ -84,7 +87,6 @@ if [ "$NATIVE" = 1 ]; then
   $SUDO mount -t sysfs sys "$NEW/sys" 2>/dev/null || true
   DEBIAN_FRONTEND=noninteractive $SUDO chroot "$NEW" /debootstrap/debootstrap --second-stage
   $SUDO umount -R "$NEW/dev" "$NEW/sys" "$NEW/proc" 2>/dev/null || true
-  $SUDO chown -R "$(id -u):$(id -g)" "$NEW" 2>/dev/null || true
 else
   # 跨架构：proot + qemu
   DEBOOTSTRAP_DIR=/debootstrap DEBIAN_FRONTEND=noninteractive \
