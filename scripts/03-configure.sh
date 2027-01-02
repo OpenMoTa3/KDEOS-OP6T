@@ -76,6 +76,13 @@ DROP
 # SSH 远程调试（openssh-server 由 02 安装）
 ln -sfn /usr/lib/systemd/system/ssh.service \
         /etc/systemd/system/multi-user.target.wants/ssh.service
+# 内核态 PD mapper：高通 DSP/modem 保护域映射（Debian 无用户态 pd-mapper 包）
+# qcom_pd_mapper 无 udev 别名不会自动加载，必须在 remoteproc 加载 DSP 固件前就绪
+mkdir -p /etc/modules-load.d
+cat > /etc/modules-load.d/qcom-modem.conf <<'MOD'
+qrtr
+qcom_pd_mapper
+MOD
 ln -sfn /usr/lib/systemd/system/graphical.target /etc/systemd/system/default.target
 # 虚拟键盘：KWin Wayland 必须显式指定 InputMethod，否则 maliit 永不启动
 cat > /etc/xdg/kwinrc <<'KWINRC'
