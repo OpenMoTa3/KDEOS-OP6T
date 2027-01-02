@@ -84,24 +84,36 @@ InputMethod=/usr/share/applications/com.github.maliit.keyboard.desktop
 KWINRC
 EOF
 
-echo "=== 4. 首次开机自动扩容 ==="
+echo "=== 4. 首次开机自动扩容 + swap ==="
 pr /bin/sh <<'EOF'
 set -e
 cat > /usr/local/sbin/op6t-resize-rootfs <<'RESIZE'
 #!/bin/sh
-DEV=$(findmnt -n -o SOURCE /)
-case "$DEV" in
-  /dev/*[0-9]) PART="$DEV"; DEV="${DEV%[0-9]}" ;;
+# 首启扩容 rootfs 到整个 userdata 分区（依赖 e2fsprogs/fdisk，02 已装）
+PART=$(findmnt -n -o SOURCE /)
+case "$PART" in
+  /dev/*[0-9]) ;;
+  *) echo "root 非分区设备: $PART，跳过"; exit 0 ;;
 esac
-if [ -n "${PART:-}" ]; then
-  SIZE=$(cat "/sys/class/block/${PART##*/}/size" 2>/dev/null || echo 0)
-  DISK=$(cat "/sys/class/block/${DEV##*/}/size" 2>/dev/null || echo 0)
-  [ "$SIZE" -lt "$DISK" ] && {
-    echo ",+" | sfdisk -N "${PART##*/}" --no-rand-sign "$DEV" >/dev/null 2>&1 || true
-    partprobe "$DEV" 2>/dev/null || true
-  }
+# 正确取父盘（老脚本 ${DEV%[0-9]} 对两位分区号 sda31 会错切成 sda3）
+DISKDEV=$(lsblk -sno PKNAME "$PART" 2>/dev/null | tail -1)
+[ -n "$DISKDEV" ] || { echo "无法确定父盘，跳过"; exit 0; }
+DISK="/dev/$DISKDEV"
+SIZE=$(cat "/sys/class/block/${PART##*/}/size" 2>/dev/null || echo 0)
+DISKSIZE=$(cat "/sys/class/block/$DISKDEV/size" 2>/dev/null || echo 0)
+echo "rootfs=$PART(${SIZE}扇区) 磁盘=$DISK(${DISKSIZE}扇区)"
+if [ "$DISKSIZE" -gt 0 ] && [ "$SIZE" -lt "$DISKSIZE" ]; then
+  echo ",+" | sfdisk -N "${PART##*/}" --no-rand-sign "$DISK" || true
+  partprobe "$DISK" 2>/dev/null || blockdev --rereadpt "$DISK" || true
+  sleep 1
+else
+  echo "分区已占满整盘，无需扩容"
 fi
-resize2fs "$PART" >/dev/null 2>&1 || true
+if command -v resize2fs >/dev/null 2>&1; then
+  resize2fs "$PART" || echo "WARN: resize2fs 失败"
+else
+  echo "ERROR: resize2fs 不存在（e2fsprogs 未装？）"
+fi
 systemctl disable op6t-resize-rootfs.service 2>/dev/null || true
 exit 0
 RESIZE
@@ -116,9 +128,47 @@ Before=graphical.target
 Type=oneshot
 ExecStart=/usr/local/sbin/op6t-resize-rootfs
 TimeoutSec=180
+StandardOutput=journal
+StandardError=journal
 UNIT
 ln -sfn /etc/systemd/system/op6t-resize-rootfs.service \
         /etc/systemd/system/graphical.target.wants/op6t-resize-rootfs.service
+
+# 内核未编 zram(CONFIG_ZRAM not set)，改用 userdata 上的 swapfile 兜底 OOM
+# （CONFIG_SWAP=y）。幂等：swap 在则只补 fstab。
+cat > /usr/local/sbin/op6t-swap-setup <<'SWAP'
+#!/bin/sh
+SWAPFILE=/swapfile
+if ! swapon --show=NAME --noheadings 2>/dev/null | grep -q .; then
+  if [ ! -f "$SWAPFILE" ]; then
+    echo "创建 3G swapfile..."
+    dd if=/dev/zero of="$SWAPFILE" bs=1M count=3072 status=none && \
+      chmod 600 "$SWAPFILE" && mkswap "$SWAPFILE" >/dev/null
+  fi
+  swapon "$SWAPFILE" || { echo "WARN: swapon 失败"; rm -f "$SWAPFILE"; exit 0; }
+fi
+grep -q "^$SWAPFILE " /etc/fstab 2>/dev/null || \
+  printf '%s none swap sw 0 0\n' "$SWAPFILE" >> /etc/fstab
+echo "swap 就绪: $(swapon --show)"
+exit 0
+SWAP
+chmod 755 /usr/local/sbin/op6t-swap-setup
+cat > /etc/systemd/system/op6t-swap-setup.service <<'UNIT'
+[Unit]
+Description=Create swapfile on userdata (OOM protection, no zram in kernel)
+DefaultDependencies=no
+After=systemd-remount-fs.service op6t-resize-rootfs.service
+Wants=op6t-resize-rootfs.service
+Before=graphical.target
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/op6t-swap-setup
+TimeoutSec=300
+StandardOutput=journal
+StandardError=journal
+UNIT
+ln -sfn /etc/systemd/system/op6t-swap-setup.service \
+        /etc/systemd/system/graphical.target.wants/op6t-swap-setup.service
 EOF
 
 echo "=== 5. 服务启用（校时/网络/modem/蓝牙）==="

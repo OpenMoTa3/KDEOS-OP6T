@@ -79,7 +79,8 @@ maliit-keyboard feedbackd hfd-service iio-sensor-proxy bluedevil modemmanager
 callaudiod nftables apparmor
 pipewire pipewire-pulse wireplumber powerdevil upower network-manager
 synaptic flatpak bubblewrap libostree-1-1
-sudo locales systemd-timesyncd file openssh-server qt6-svg-plugins
+sudo locales systemd-timesyncd file openssh-server qt6-svg-plugins \
+  e2fsprogs fdisk parted
 mesa-vulkan-drivers libgl1-mesa-dri
 megapixels pipewire-libcamera libcamera-tools
 rmtfs qrtr-tools hexagonrpcd tqftpserv
