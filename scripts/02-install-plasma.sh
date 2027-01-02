@@ -89,11 +89,10 @@ run_in /usr/bin/apt-get clean
 # 2) apt 软件源索引 164M：装机后 apt update 会按需重建
 rm -rf "$R/var/lib/apt/lists/"* 2>/dev/null || true
 # 3) dpkg 全语言翻译 469M：只留中文和英文（与 flatpak 语言策略一致）
-if [ -d "$R/usr/share/locale" ]; then
-  find "$R/usr/share/locale" -mindepth 1 -maxdepth 1 -type d \
-    ! -name 'zh*' ! -name 'en*' ! -name 'C' -exec rm -rf {} +
-  echo "locale 清理后: $(du -sm "$R/usr/share/locale" | cut -f1) MiB"
-fi
+# locale 文件是 root 属主，必须进 chroot 以 root 执行删除
+run_in /usr/bin/find /usr/share/locale -mindepth 1 -maxdepth 1 -type d \
+  ! -name 'zh*' ! -name 'en*' ! -name 'C' -exec rm -rf {} +
+run_in /usr/bin/du -sm /usr/share/locale || true
 
 echo "=== Flathub 预装（Debian 未打包的官网应用，仅 zh_CN/en 翻译）==="
 # mount_guest 已挂 /proc（flatpak 需读 boot_id/machine-id）
