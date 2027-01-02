@@ -76,6 +76,44 @@ DROP
 # SSH 远程调试（openssh-server 由 02 安装）
 ln -sfn /usr/lib/systemd/system/ssh.service \
         /etc/systemd/system/multi-user.target.wants/ssh.service
+# Debian wiki (InstallingDebianOn/OnePlus/OnePlus6): alsa-restore 会在
+# 开机时写烂 sdm845 声卡状态, 必须屏蔽, 音频交给 wireplumber/UCM 管
+ln -sfn /dev/null /etc/systemd/system/alsa-restore.service
+# WirePlumber 0.5 在 sdm845 上的已知问题(pmOS !2719 / Mobian 实测):
+# pipewire 默认 S24LE 在 sdm845 内核驱动上有问题 → 强制 HiFi 节点用
+# S16LE + 大 period; 通话节点禁用自动挂起(否则打进打出无声)
+mkdir -p /etc/wireplumber/wireplumber.conf.d
+cat > /etc/wireplumber/wireplumber.conf.d/51-qcom-sdm845.conf <<'WP'
+monitor.alsa.rules = [
+  {
+    matches = [
+      { node.name = "~alsa_output.*.HiFi*__sink" }
+      { node.name = "~alsa_input.*.HiFi*__source" }
+    ]
+    actions = {
+      update-props = {
+        audio.format = "S16LE"
+        audio.rate = 48000
+        api.alsa.period-size = 4096
+        api.alsa.period-num = 6
+        api.alsa.headroom = 512
+      }
+    }
+  },
+  {
+    matches = [
+      { node.name = "~alsa_output.*.Voice_Call*__sink" }
+      { node.name = "~alsa_input.*.Voice_Call*__source" }
+    ]
+    actions = {
+      update-props = {
+        audio.format = "S16LE"
+        session.suspend-timeout-seconds = 0
+      }
+    }
+  }
+]
+WP
 # 内核态 PD mapper：高通 DSP/modem 保护域映射（Debian 无用户态 pd-mapper 包）
 # qcom_pd_mapper 无 udev 别名不会自动加载，必须在 remoteproc 加载 DSP 固件前就绪
 mkdir -p /etc/modules-load.d
