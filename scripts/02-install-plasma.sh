@@ -87,6 +87,16 @@ rmtfs qrtr-tools hexagonrpcd tqftpserv
 fonts-noto-cjk"
 run_in /usr/bin/apt-get install -y --no-install-recommends $PKGS
 
+# ── 关键 Recommends 补收（--no-install-recommends 的系统性误伤）──
+# 全量审计 147 项被掐的 Recommends, 精选 82 项对手机桌面有实际功能的:
+# wpasupplicant(WiFi 后端!) alsa-ucm-conf(UCM 框架!) rtkit(pipewire RT)
+# feedbackd-device-themes(振动) plasma-desktop/wallpapers kio-extras
+# 缩略图/portal/电源/modem 工具等。完整清单与理由见 scripts/recommends.txt
+if [ -f "$(dirname "$0")/recommends.txt" ]; then
+  RECS=$(cat "$(dirname "$0")/recommends.txt")
+  run_in /usr/bin/apt-get install -y --no-install-recommends $RECS     || echo "WARN: 批量装 Recommends 失败, 逐个重试"
+fi
+
 echo "=== 构建垃圾清理（实测可省 ~1.4G）==="
 # 1) apt deb 缓存 931M：装完即清（缓存已回写宿主 CACHE_DIR，下次构建照样提速）
 run_in /usr/bin/apt-get clean
