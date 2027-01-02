@@ -58,6 +58,16 @@ mkdir -p "$R/etc/systemd/system/graphical.target.wants" \
          "$R/etc/systemd/system/plasma-mobile.service.d"
 ln -sfn /usr/lib/systemd/system/plasma-mobile.service \
         "$R/etc/systemd/system/graphical.target.wants/plasma-mobile.service"
+# 自启会话专用 PAM：systemd 无法提供密码，PAMName=login 会因已设密码认证失败
+# 导致 startplasmamobile 反复重启（表现即“一直登录/黑屏循环”）。
+# 该 PAM 仅作用于 plasma-mobile.service，tty1 getty 与 ssh 仍需正常密码。
+cat > "$R/etc/pam.d/plasma-mobile" <<'EOF'
+auth     required pam_permit.so
+account  required pam_permit.so
+session  required pam_unix.so
+session  optional pam_loginuid.so
+session  optional pam_systemd.so
+EOF
 cat > "$R/etc/systemd/system/plasma-mobile.service.d/10-op6t.conf" <<EOF
 [Unit]
 After=op6t-resize-rootfs.service
@@ -65,7 +75,12 @@ Wants=op6t-resize-rootfs.service
 [Service]
 Environment=LANG=zh_CN.UTF-8
 Environment=HOME=/home/${DESKTOP_USER}
+PAMName=plasma-mobile
 EOF
+# SSH 远程调试（openssh-server 由 02 安装）
+mkdir -p "$R/etc/systemd/system/multi-user.target.wants"
+ln -sfn /usr/lib/systemd/system/ssh.service \
+        "$R/etc/systemd/system/multi-user.target.wants/ssh.service"
 ln -sfn /usr/lib/systemd/system/graphical.target "$R/etc/systemd/system/default.target"
 
 echo "=== 4. 首次开机自动扩容 ==="
@@ -165,6 +180,13 @@ rm -rf "$R/usr/bin/qemu-aarch64-static" "$R/debootstrap"
 # CI 非 root 构建时，恢复镜像内文件属主为 root（打包前必须）
 if [ "$(id -u)" != 0 ]; then
   sudo chown -R 0:0 "$R"
+fi
+# chown -R 0:0 会把桌面用户 home 一并抹成 root —— 必须归还 uid 1000，
+# 否则会话 WorkingDirectory/HOME 失败，直接进登录循环
+UID_1000=$(awk -F: -v u="$DESKTOP_USER" '$1==u{print $3}' "$R/etc/passwd")
+if [ -n "$UID_1000" ] && [ "$UID_1000" != "0" ]; then
+  $SUDO chown -R "$UID_1000":"$UID_1000" "$R/home/$DESKTOP_USER"
+  $SUDO chmod 700 "$R/home/$DESKTOP_USER"
 fi
 
 echo "DONE"
