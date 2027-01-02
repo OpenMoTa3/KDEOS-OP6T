@@ -78,7 +78,7 @@ marble marknote merkuro neochat peruse tokodon kweather
 maliit-keyboard feedbackd hfd-service iio-sensor-proxy bluedevil modemmanager
 callaudiod nftables apparmor
 pipewire pipewire-pulse wireplumber powerdevil upower network-manager
-synaptic flatpak bubblewrap libostree-1-1
+flatpak bubblewrap libostree-1-1
 sudo locales systemd-timesyncd file openssh-server qt6-svg-plugins \
   e2fsprogs fdisk parted qtwayland5
 mesa-vulkan-drivers libgl1-mesa-dri
