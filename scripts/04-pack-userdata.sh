@@ -17,7 +17,7 @@ IMG="${2:-userdata-plasma-mobile.img}"
 # 自动扩满 userdata 分区，镜像无需预置大空地，压缩与刷写也更快
 BYTES=$(du -s --block-size=1 "$R" | cut -f1)
 SZ_MB=$(( BYTES / 1048576 * 101 / 100 + 300 ))   # +1% 余量 + 300M 元数据保留
-echo "实际占用 $((BYTES/1048576)) MiB -> 镜像 ${SZ_MB} MiB（+1%，首次开机 resize2fs 自动扩满）"
+echo "实际占用 $((BYTES/1048576)) MiB -> 镜像 ${SZ_MB} MiB（+1% 余量 + 300M ext4 日志/inode 元数据，首次开机 resize2fs 自动扩满）"
 
 rm -f "$IMG"
 mkfs.ext4 -F -L userdata -m 1 -b 4096 -d "$R" "$IMG" "${SZ_MB}M"
