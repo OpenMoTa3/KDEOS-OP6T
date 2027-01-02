@@ -83,10 +83,30 @@ rmtfs qrtr-tools hexagonrpcd tqftpserv
 fonts-noto-cjk"
 run_in /usr/bin/apt-get install -y --no-install-recommends $PKGS
 
-echo "=== Flathub 源（仅注册远端，不预装应用——装机后在 Discover 商店按需安装）==="
+echo "=== Flathub 预装（Debian 未打包的官网应用，仅 zh_CN/en 翻译）==="
 # mount_guest 已挂 /proc（flatpak 需读 boot_id/machine-id）
 run_in /usr/bin/flatpak remote-add --if-not-exists --system flathub \
   https://dl.flathub.org/repo/flathub.flatpakrepo || true
+# 全局配置：只拉 zh_CN/en 的 Locale 扩展（默认全语言翻译 ~950M/套 runtime）。
+# 写进 /etc/flatpak/config 对装机后商店安装同样生效
+mkdir -p "$R/etc/flatpak"
+printf '[net]\nlanguages=zh_CN;en\n' > "$R/etc/flatpak/config"
+for app in org.kde.audiotube org.kde.plasmatube org.kde.elisa org.kde.gcompris \
+           org.kde.index org.kde.kalm org.kde.francis \
+           org.kde.itinerary; do
+  run_in /usr/bin/flatpak install -y --noninteractive --system \
+    --languages=zh_CN,en flathub "$app" \
+    || echo "  跳过 $app（Flathub 无 arm64 版或 ID 变动，可装机后商店手动装）"
+done
+# 硬校验：bwrap 失败会静默吞掉部署，这里必须数出来，少一个都不行
+INSTALLED=$(run_in /usr/bin/flatpak list --app --columns=application 2>/dev/null | grep -c .)
+echo "Flatpak 应用实装: $INSTALLED/8"
+[ "$INSTALLED" -eq 8 ] || { echo "ERROR: Flatpak 应用数不足（bwrap 沙箱或网络问题）"; exit 1; }
+
+echo "=== 清理多余 runtime ==="
+run_in /usr/bin/flatpak uninstall -y --noninteractive --system --unused \
+  || echo "  警告: runtime 清理失败（不影响功能，只是镜像肥一点）"
+run_in /usr/bin/flatpak list --runtime --columns=application,branch
 
 echo "=== 传感器注册表（SLPI/Sensor Core 所需，从设备 vendor 分区提取）==="
 # hexagonrpcd 0.3.x 默认在 /usr/share/qcom/sensors/ 下找 config/ registry/ sns_reg.conf
