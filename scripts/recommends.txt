@@ -54,7 +54,6 @@ ntfs-3g
 p11-kit
 packagekit-tools
 plasma-activities-bin
-plasma-desktop
 plasma-discover-backend-fwupd
 plasma-workspace-wallpapers
 poppler-data
@@ -78,5 +77,4 @@ xdg-utils
 xwaylandvideobridge
 zstd
 libimage-exiftool-perl
-elisa
 hunspell-de-de
