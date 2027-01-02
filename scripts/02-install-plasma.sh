@@ -115,15 +115,15 @@ run_in /usr/bin/flatpak remote-add --if-not-exists --system flathub \
 # 注意：trixie 的 flatpak install 不支持 --languages 选项，只靠这个配置
 $SUDO mkdir -p "$R/etc/flatpak"
 printf '[net]\nlanguages=zh_CN;en\n' | $SUDO tee "$R/etc/flatpak/config" >/dev/null
-for app in org.kde.audiotube org.kde.plasmatube org.kde.elisa org.kde.gcompris \
+for app in org.kde.audiotube org.kde.plasmatube org.kde.gcompris \
            org.kde.index org.kde.kalm org.kde.francis org.kde.itinerary; do
   run_in /usr/bin/flatpak install -y --noninteractive --system flathub "$app" \
     || echo "  跳过 $app（Flathub 无 arm64 版或 ID 变动，可装机后商店手动装）"
 done
 # 硬校验：bwrap 失败会静默吞掉部署，这里必须数出来，少一个都不行
 INSTALLED=$(run_in /usr/bin/flatpak list --app --columns=application 2>/dev/null | grep -c .)
-echo "Flatpak 应用实装: $INSTALLED/8"
-[ "$INSTALLED" -eq 8 ] || { echo "ERROR: Flatpak 应用数不足（bwrap 沙箱或网络问题）"; exit 1; }
+echo "Flatpak 应用实装: $INSTALLED/7"
+[ "$INSTALLED" -eq 7 ] || { echo "ERROR: Flatpak 应用数不足（bwrap 沙箱或网络问题）"; exit 1; }
 
 echo "=== 清理多余 runtime ==="
 run_in /usr/bin/flatpak uninstall -y --noninteractive --system --unused \
