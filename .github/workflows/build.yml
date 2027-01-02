@@ -5,6 +5,11 @@ on:
     # 每夜构建：UTC 18:00 = 北京时间 02:00
     - cron: "0 18 * * *"
   workflow_dispatch:
+    inputs:
+      force_kernel_rebuild:
+        description: 强制重编内核（忽略缓存）
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -51,8 +56,23 @@ jobs:
           sudo apt-get install -y debootstrap e2fsprogs openssl cpio unzip curl \
             python3 bc bison flex libssl-dev libelf-dev kmod file xz-utils patch
 
-      # ── 内核：kernel.org 源码 + patches/ + 固定 config → deb ────
+      # ── 内核产物缓存：kernel/ firmware/ 任一文件变化才重编 ────────
+      # boot 与 rootfs 的迭代分离靠它实现：rootfs 脚本改动命中缓存，
+      # 直接跳过十几分钟的内核编译；内核源码/补丁/config 变更自动失效重编
+      - name: Compute kernel cache key
+        id: kkey
+        run: |
+          echo "key=kernel-deb-${KERNEL_VERSION}-${{ hashFiles('kernel/**', 'firmware/**') }}" >> "$GITHUB_OUTPUT"
+
+      - name: Restore kernel build cache
+        id: kcache
+        uses: actions/cache/restore@v4
+        with:
+          path: kernel-out
+          key: ${{ steps.kkey.outputs.key }}
+
       - name: Build kernel from source
+        if: steps.kcache.outputs.cache-hit != 'true' || inputs.force_kernel_rebuild == true
         run: |
           mkdir -p kernel-src-cache kernel-src
           if [ -f kernel-src-cache/linux-${KERNEL_VERSION}.tar.xz ]; then
@@ -61,6 +81,13 @@ jobs:
           DEB_REVISION="${GITHUB_RUN_NUMBER}" bash kernel/build-kernel.sh kernel-out
           # 把 tarball 写回缓存目录
           cp -n kernel-src/linux-${KERNEL_VERSION}.tar.xz kernel-src-cache/ || true
+
+      - name: Save kernel build cache
+        if: steps.kcache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: kernel-out
+          key: ${{ steps.kkey.outputs.key }}
 
       - name: Build firmware deb (blobs in-repo)
         run: |
