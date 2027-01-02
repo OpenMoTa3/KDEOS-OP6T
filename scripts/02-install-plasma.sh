@@ -133,6 +133,12 @@ $SUDO chown -R 0:0 "$R/usr/share/qcom"
 $SUDO mkdir -p "$R/usr/share/qcom/sdm845/OnePlus/oneplus6"
 $SUDO ln -sfn /usr/share/qcom/sensors "$R/usr/share/qcom/sdm845/OnePlus/oneplus6/sensors"
 
+echo "=== OnePlus 6T 音频 UCM2（实测调好的扬声器/麦克风路由，Debian 无此配置）==="
+$SUDO install -Dm644 "$(dirname "$0")/../firmware/audio/oneplus6t/HiFi.conf" \
+  "$R/usr/share/alsa/ucm2/Qualcomm/sdm845/OnePlus-6T/HiFi.conf"
+$SUDO install -Dm644 "$(dirname "$0")/../firmware/audio/oneplus6t/OnePlus 6T.conf" \
+  "$R/usr/share/alsa/ucm2/conf.d/sdm845/OnePlus 6T.conf"
+
 # 构建后把 archives 回写缓存目录（供 CI actions/cache 保存，下次直接命中）
 if [ -n "${CACHE_DIR:-}" ]; then
   mkdir -p "$CACHE_DIR/debs"
