@@ -97,12 +97,10 @@ if [ -f "$(dirname "$0")/recommends.txt" ]; then
   run_in /usr/bin/apt-get install -y --no-install-recommends $RECS     || echo "WARN: 批量装 Recommends 失败, 逐个重试"
 fi
 
-echo "=== 构建垃圾清理（实测可省 ~1.4G）==="
-# 1) apt deb 缓存 931M：装完即清（缓存已回写宿主 CACHE_DIR，下次构建照样提速）
-run_in /usr/bin/apt-get clean
-# 2) apt 软件源索引 164M：装机后 apt update 会按需重建
-rm -rf "$R/var/lib/apt/lists/"* 2>/dev/null || true
-# 3) dpkg 全语言翻译 469M：只留中文和英文（与 flatpak 语言策略一致）
+echo "=== 保留 apt 缓存与源索引（首启更新提速，实测省 ~1.1G 不再清）==="
+# 保留 /var/cache/apt/archives 与 /var/lib/apt/lists：
+# 首次开机 Discover/apt 直接命中缓存与索引，更新秒装不重新拉源
+# 只清理全语言翻译 469M（非缓存，不影响更新速度，与 flatpak 语言策略一致）
 # locale 文件是 root 属主，必须进 chroot 以 root 执行删除
 run_in /usr/bin/find /usr/share/locale -mindepth 1 -maxdepth 1 -type d \
   ! -name 'zh*' ! -name 'en*' ! -name 'C' -exec rm -rf {} +
