@@ -87,6 +87,32 @@ rmtfs qrtr-tools hexagonrpcd tqftpserv
 fonts-noto-cjk"
 run_in /usr/bin/apt-get install -y --no-install-recommends $PKGS
 
+# ── 传感器链路（自动旋转/自动亮度）：SSC 支持 ──
+# 6T 的加速度计/光线/距离传感器全挂在 SLPI DSP 上，经 SSC(protobuf+QMI) 读出。
+# 需要 iio-sensor-proxy >= 3.9（经 libssc）；trixie 只有 3.7 无 SSC 后端。
+# 从 sid 直装 3 个 deb：依赖 libqmi-glib5>=1.34 / glib>=2.80 / protobuf-c，
+# trixie(1.36/2.84/1.5.1) 全满足，不污染 apt 源
+echo "=== SSC 传感器支持（sid 三件套 + 加速度计 udev 规则）==="
+DEB_URLS="
+pool/main/libs/libssc/libssc2_0.4.4-2.1_arm64.deb
+pool/main/libs/libssc/libssc-bin_0.4.4-2.1_arm64.deb
+pool/main/i/iio-sensor-proxy/iio-sensor-proxy_3.9-1_arm64.deb"
+$SUDO mkdir -p "$R/root/ssc-debs"
+for FN in $DEB_URLS; do
+  BASE=$(basename "$FN")
+  curl -fsSL "https://deb.debian.org/debian/$FN" -o "/tmp/$BASE" \
+    || { echo "ERROR: 下载 $BASE 失败"; exit 1; }
+  $SUDO cp "/tmp/$BASE" "$R/root/ssc-debs/"
+done
+run_in /bin/sh -c "dpkg -i /root/ssc-debs/*.deb && rm -rf /root/ssc-debs" \
+  || { echo "ERROR: libssc/iio-sensor-proxy 安装失败"; exit 1; }
+# 官方 3.9 规则默认只开 ssc-light/compass；加速度计+接近是实验性，补规则启用
+printf '%s\n' \
+  '# 6T: 启用 SLPI/SSC 加速度计与接近传感器（自动旋转/通话息屏）' \
+  'SUBSYSTEM=="misc", KERNEL=="fastrpc-adsp*", ENV{IIO_SENSOR_PROXY_TYPE}+="ssc-accel ssc-proximity"' \
+  'SUBSYSTEM=="misc", KERNEL=="fastrpc-sdsp*", ENV{IIO_SENSOR_PROXY_TYPE}+="ssc-accel ssc-proximity"' \
+  | $SUDO tee "$R/usr/lib/udev/rules.d/81-ssc-accel.rules" >/dev/null
+
 # ── 关键 Recommends 补收（--no-install-recommends 的系统性误伤）──
 # 全量审计 147 项被掐的 Recommends, 精选 82 项对手机桌面有实际功能的:
 # wpasupplicant(WiFi 后端!) alsa-ucm-conf(UCM 框架!) rtkit(pipewire RT)
