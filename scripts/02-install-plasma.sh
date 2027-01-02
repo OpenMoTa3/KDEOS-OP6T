@@ -99,14 +99,14 @@ echo "=== Flathub 预装（Debian 未打包的官网应用，仅 zh_CN/en 翻译
 run_in /usr/bin/flatpak remote-add --if-not-exists --system flathub \
   https://dl.flathub.org/repo/flathub.flatpakrepo || true
 # 全局配置：只拉 zh_CN/en 的 Locale 扩展（默认全语言翻译 ~950M/套 runtime）。
-# 写进 /etc/flatpak/config 对装机后商店安装同样生效
+# 写进 /etc/flatpak/config 对装机后商店安装同样生效。
+# 注意：trixie 的 flatpak install 不支持 --languages 选项，只靠这个配置
 mkdir -p "$R/etc/flatpak"
 printf '[net]\nlanguages=zh_CN;en\n' > "$R/etc/flatpak/config"
 for app in org.kde.audiotube org.kde.plasmatube org.kde.elisa org.kde.gcompris \
            org.kde.index org.kde.kalm org.kde.francis \
            org.kde.itinerary; do
-  run_in /usr/bin/flatpak install -y --noninteractive --system \
-    --languages=zh_CN,en flathub "$app" \
+  run_in /usr/bin/flatpak install -y --noninteractive --system flathub "$app" \
     || echo "  跳过 $app（Flathub 无 arm64 版或 ID 变动，可装机后商店手动装）"
 done
 # 硬校验：bwrap 失败会静默吞掉部署，这里必须数出来，少一个都不行
